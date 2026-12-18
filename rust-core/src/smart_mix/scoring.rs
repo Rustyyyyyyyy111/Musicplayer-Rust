@@ -400,13 +400,15 @@ pub fn plan_smart_mix(req: &SmartMixRequest) -> SmartMixPlanResult {
     let mut artist_counts = HashMap::<&str, usize>::new();
 
     let mut familiar_selected: Vec<usize> = Vec::new();
-    let try_add = |lib_idx: usize,
-                   target_list: &mut Vec<usize>,
-                   max_per_artist: usize,
-                   selected_ids: &mut HashSet<&str>,
-                   selected_sigs: &mut HashSet<String>,
-                   artist_counts: &mut HashMap<&str, usize>|
-     -> bool {
+    fn try_add_track<'a>(
+        lib_idx: usize,
+        library: &'a [(&'a SmartMixTrackInput, String, Vec<&'static str>)],
+        target_list: &mut Vec<usize>,
+        max_per_artist: usize,
+        selected_ids: &mut HashSet<&'a str>,
+        selected_sigs: &mut HashSet<String>,
+        artist_counts: &mut HashMap<&'a str, usize>,
+    ) -> bool {
         let (t, artist_key, _) = &library[lib_idx];
         if !selected_ids.insert(t.id.as_str()) {
             return false;
@@ -427,7 +429,7 @@ pub fn plan_smart_mix(req: &SmartMixRequest) -> SmartMixPlanResult {
         }
         target_list.push(lib_idx);
         true
-    };
+    }
 
     // Pass 1: familiar, non-skipped, max 3 per artist
     for &(lib_idx, is_familiar, heavily_skipped, _) in &scored_familiar {
@@ -435,8 +437,9 @@ pub fn plan_smart_mix(req: &SmartMixRequest) -> SmartMixPlanResult {
             break;
         }
         if is_familiar && !heavily_skipped {
-            try_add(
+            try_add_track(
                 lib_idx,
+                &library,
                 &mut familiar_selected,
                 3,
                 &mut selected_ids,
@@ -453,8 +456,9 @@ pub fn plan_smart_mix(req: &SmartMixRequest) -> SmartMixPlanResult {
                 break;
             }
             if is_familiar && !heavily_skipped {
-                try_add(
+                try_add_track(
                     lib_idx,
+                    &library,
                     &mut familiar_selected,
                     usize::MAX,
                     &mut selected_ids,
@@ -472,8 +476,9 @@ pub fn plan_smart_mix(req: &SmartMixRequest) -> SmartMixPlanResult {
                 break;
             }
             if !heavily_skipped {
-                try_add(
+                try_add_track(
                     lib_idx,
+                    &library,
                     &mut familiar_selected,
                     usize::MAX,
                     &mut selected_ids,
@@ -541,8 +546,9 @@ pub fn plan_smart_mix(req: &SmartMixRequest) -> SmartMixPlanResult {
         if discovery_selected.len() >= local_fresh_budget {
             break;
         }
-        try_add(
+        try_add_track(
             lib_idx,
+            &library,
             &mut discovery_selected,
             2,
             &mut selected_ids,
