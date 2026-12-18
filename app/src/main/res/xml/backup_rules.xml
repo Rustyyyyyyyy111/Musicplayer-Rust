@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Exclude encrypted credential preferences (AndroidKeyStore keys are non-exportable) -->
+    <exclude domain="sharedpref" path="secure_music_creds.xml" />
+    <!-- Exclude any legacy plaintext cookie file and local TDLib sessions -->
+    <exclude domain="file" path="cookies.txt" />
+    <exclude domain="file" path="tdlib" />
+    <exclude domain="file" path="tdlib_acc_0" />
+    <exclude domain="file" path="tdlib_acc_1" />
+    <exclude domain="file" path="tdlib_acc_2" />
+</full-backup-content>

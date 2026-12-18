@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="shared_logs" path="logs/" />
+    <files-path name="exports" path="exports/" />
+    <external-path name="music_player_root" path="Music/Musicplayer/" />
+</paths>

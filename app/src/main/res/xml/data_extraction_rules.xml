@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="secure_music_creds.xml" />
+        <exclude domain="file" path="cookies.txt" />
+        <exclude domain="file" path="tdlib" />
+        <exclude domain="file" path="tdlib_acc_0" />
+        <exclude domain="file" path="tdlib_acc_1" />
+        <exclude domain="file" path="tdlib_acc_2" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="secure_music_creds.xml" />
+        <exclude domain="file" path="cookies.txt" />
+        <exclude domain="file" path="tdlib" />
+        <exclude domain="file" path="tdlib_acc_0" />
+        <exclude domain="file" path="tdlib_acc_1" />
+        <exclude domain="file" path="tdlib_acc_2" />
+    </device-transfer>
+</data-extraction-rules>

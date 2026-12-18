@@ -1,0 +1,1180 @@
+MASTER PROMPT — MUSIC PLAYER COMPLETE ENGINEERING UPGRADE
+
+Full Logic Fixes • Stability • Security • Performance • Feature Completion • GitHub Documentation
+
+You are acting as a Principal Android Engineer, Senior Kotlin Developer, Audio Systems Engineer, Telegram Integration Specialist, QA Engineer, and Software Architect.
+
+You are working on an existing Android application:
+
+* App name: Music Player
+* Package name: com.laughing.musicplayer
+* Repository: Rustyyyyyyyy111/Musicplayer
+* Platform: Android
+* Language: Kotlin
+* UI: Jetpack Compose + Material 3
+* Audio engine: AndroidX Media3 / ExoPlayer
+* Telegram integration: TDLib
+* YouTube Music integration: NewPipeExtractor
+* Database: Room
+* Background tasks: WorkManager
+* Dependency injection: Existing manual AppContainer
+
+The project has already undergone a comprehensive source-code audit. The root README.md was updated with the project architecture, implementation details, known problems, and a prioritized roadmap.
+
+Your mission is to implement the identified improvements in a controlled, sequential development process.
+
+This is a complete engineering upgrade of the existing application, NOT a new application and NOT an architecture rewrite.
+
+0. ABSOLUTE RULES — READ BEFORE IMPLEMENTING
+
+These rules apply to every development step.
+
+Preserve the existing application
+
+1. Preserve applicationId and namespace: com.laughing.musicplayer.
+2. Preserve the existing package structure.
+3. Preserve the current Jetpack Compose UI design, themes, navigation, and user experience.
+4. Preserve all existing working features.
+5. Preserve Telegram authentication and TDLib session compatibility.
+6. Preserve YouTube Music authentication and session compatibility.
+7. Preserve existing offline music files.
+8. Preserve Room database compatibility and existing user data.
+9. Preserve Media3 playback architecture and existing audio capabilities.
+10. Preserve existing Gradle and dependency versions unless a specific change is strictly necessary.
+
+Strict modification policy
+
+* Never rewrite the entire project.
+* Never replace existing working implementations with simplified alternatives.
+* Never remove existing features to make tests pass.
+* Never delete or reset the user’s database.
+* Never delete Telegram sessions.
+* Never log authentication tokens, cookies, passwords, API hashes, or personal account information.
+* Never introduce fake credentials.
+* Never change signing configurations or debug.keystore.
+* Never silently change playback behavior.
+* Never make destructive database migrations.
+* Never perform broad refactoring during bug-fix steps.
+* Never claim that a test passed without executing it.
+
+Development approach
+
+Work in small, controlled changes.
+
+For each step:
+
+1. Inspect the actual implementation.
+2. Verify the audit finding against the current source code.
+3. Identify all affected components.
+4. Understand existing dependencies and lifecycle.
+5. Implement the smallest safe fix.
+6. Add or update focused tests.
+7. Run relevant tests.
+8. Run compilation checks.
+9. Review the actual diff.
+10. Confirm no unrelated functionality was changed.
+11. Update README.md if implementation details changed.
+12. Proceed to the next step only when the current step is stable.
+
+If a finding is not reproducible or the current source differs from the audit, do not blindly apply the old recommendation. Investigate and document the discrepancy.
+
+If a step cannot be safely completed, document the blocker and continue with independent steps when possible.
+
+Do not repeatedly break working code trying to force an unreliable test to pass.
+
+⸻
+
+STEP 1 — FIX CLEAN CLONE BUILD AND CI
+
+Priority: P0
+
+Audit finding:
+
+The project currently fails to compile on a fresh checkout without a local .env file.
+
+The Secrets Gradle Plugin generates invalid BuildConfig declarations because .env.example contains unquoted empty Telegram credentials.
+
+Affected files:
+
+* .env.example
+* app/build.gradle.kts
+* .github/workflows/main.yml
+* README.md
+
+Tasks:
+
+1. Inspect the exact Secrets Gradle Plugin version and supported configuration syntax.
+2. Fix empty Telegram API credentials in .env.example using the correct syntax.
+3. Ensure BuildConfig generates valid empty string values when credentials are absent.
+4. Update GitHub Actions to prepare the required environment safely.
+5. Do not overwrite an existing developer .env file.
+6. Ensure the application can build without Telegram API credentials.
+7. Ensure Telegram authentication correctly reports missing configuration instead of using fake credentials.
+8. Verify .env, session files, cookies, and other sensitive files are excluded from Git.
+9. Remove unnecessary CI steps only if they are verified to be unrelated to the current project.
+
+Validation:
+
+* Gradle configuration.
+* :app:compileDebugKotlin
+* :app:compileDebugJavaWithJavac
+* :app:testDebugUnitTest
+* :app:assembleDebug
+
+Simulate a fresh clone with no .env file if possible.
+
+Do not proceed to Step 2 until the build configuration is stable.
+
+⸻
+
+STEP 2 — FIX EXOPLAYER LIFECYCLE AND BACKGROUND PLAYBACK
+
+Priority: P0
+
+Audit finding:
+
+MusicPlayerViewModel.onCleared() calls release() on an application-scoped DualPlayerCrossfadeController.
+
+However, AppContainer.playerController is shared with MusicLibraryService and widget actions.
+
+Affected files:
+
+* ui/viewmodel/MusicPlayerViewModel.kt
+* MusicPlayerApplication.kt
+* audio/MusicLibraryService.kt
+* audio/DualPlayerCrossfadeController.kt
+
+Tasks:
+
+1. Trace the complete lifecycle of playerA and playerB.
+2. Trace ownership of the player controller.
+3. Inspect MusicPlayerApplication, MainActivity, MusicPlayerViewModel, and MusicLibraryService.
+4. Remove incorrect player destruction from ViewModel.onCleared() if the ownership conflict is confirmed.
+5. Establish a single, clear lifecycle owner for the application-scoped player.
+6. Ensure player resources are released only when the actual owner determines they are no longer needed.
+7. Preserve playback when MainActivity is recreated.
+8. Preserve playback when the user presses Back.
+9. Preserve playback when the user removes MainActivity from recents, where the service lifecycle allows it.
+10. Preserve notification and widget playback controls.
+11. Prevent duplicate player initialization.
+12. Ensure proper cleanup when playback is explicitly stopped and the service is no longer needed.
+
+Important:
+
+Do not simply move release() to another arbitrary lifecycle callback.
+
+The application-scoped player must not be destroyed while the media service still depends on it.
+
+Validation scenarios:
+
+* Start an offline track.
+* Start a Telegram track.
+* Start a YouTube Music track.
+* Press Back while music is playing.
+* Reopen the application.
+* Control playback from notification.
+* Control playback from widget.
+* Recreate Activity.
+* Stop playback explicitly.
+* Verify no duplicate ExoPlayer instances are created.
+
+Add focused lifecycle regression tests where feasible.
+
+⸻
+
+STEP 3 — FIX DUAL-PLAYER EQ PROCESSOR ISOLATION
+
+Priority: P0
+
+Audit finding:
+
+DualPlayerCrossfadeController currently creates one BiquadEqAudioProcessor instance and attaches it to both playerA and playerB.
+
+BiquadEqAudioProcessor contains mutable biquad filter history, including x1, x2, y1, and y2.
+
+Sharing mutable DSP state between two independently rendering players can corrupt audio processing during crossfade.
+
+Affected files:
+
+* audio/DualPlayerCrossfadeController.kt
+* audio/BiquadEqAudioProcessor.kt
+
+Tasks:
+
+1. Verify the current AudioProcessor registration for both players.
+2. Create independent BiquadEqAudioProcessor instances for playerA and playerB.
+3. Keep EQ configuration synchronized between both processors.
+4. Keep preamp synchronized.
+5. Keep ReplayGain synchronized.
+6. Keep limiter configuration synchronized.
+7. Ensure sample-rate changes reset the appropriate processor state.
+8. Ensure channel configuration changes are handled safely.
+9. Ensure filter history is never shared between concurrently rendering players.
+10. Preserve the current 10-band EQ implementation.
+11. Preserve existing EQ presets.
+12. Preserve Auto-EQ behavior.
+13. Preserve loudness normalization.
+14. Preserve current crossfade duration settings: OFF, 2s, 4s, and 6s.
+15. Preserve equal-power crossfade behavior.
+
+Do not rewrite the DSP engine.
+
+Validation:
+
+* EQ enabled and disabled.
+* Crossfade disabled.
+* Crossfade enabled at 2 seconds.
+* Crossfade enabled at 4 seconds.
+* Crossfade enabled at 6 seconds.
+* Rapid track switching.
+* Different audio formats during crossfade.
+* Different sample rates during crossfade.
+* Offline → Telegram.
+* Telegram → YouTube Music.
+* YouTube Music → Offline.
+* Verify there are no clicks, pops, or unexpected volume changes where audio testing is available.
+
+Add processor isolation and configuration synchronization tests.
+
+⸻
+
+STEP 4 — CONNECT TELEGRAM RATE LIMITER
+
+Priority: P0
+
+Audit finding:
+
+TelegramRateLimiter exists but AppContainer does not instantiate and inject it into the Telegram integration components.
+
+Consequently, some Telegram operations bypass the intended rate-limiting and cooldown mechanisms.
+
+Affected files:
+
+* MusicPlayerApplication.kt
+* data/telegram/TelegramRateLimiter.kt
+* TelegramCore.kt
+* TelegramChatBrowser.kt
+* TelegramForumTopics.kt
+* TelegramMessageScanner.kt
+* TelegramMusicRepository.kt
+
+Tasks:
+
+1. Inspect the current TelegramRateLimiter implementation.
+2. Identify every Telegram component that accepts an optional rateLimiter.
+3. Instantiate one shared limiter inside AppContainer.
+4. Inject the same appropriate limiter instance into all intended Telegram components.
+5. Preserve existing constructor behavior where required by tests.
+6. Ensure concurrent operations share the intended rate-limiting state.
+7. Apply the limiter to metadata requests and chat/source scanning where appropriate.
+8. Preserve existing progressive file streaming behavior.
+9. Preserve Telegram authentication.
+10. Preserve all existing account slots.
+11. Preserve incremental delta synchronization.
+12. Preserve existing Forum Topic support.
+13. Respect TDLib FLOOD_WAIT responses.
+14. Prevent aggressive automatic retries.
+15. Ensure cancellation does not leave permanent locks or blocked operations.
+16. Ensure one account’s rate limit does not unnecessarily block unrelated account operations unless the implementation deliberately requires shared account-wide limits.
+
+Important:
+
+Do not add arbitrary delays to all Telegram requests.
+
+Use operation-aware rate limiting.
+
+Do not claim that rate limiting prevents Telegram account restrictions or bans. It only helps control application request behavior.
+
+Validation:
+
+* Telegram initialization.
+* Account switching.
+* Chat scanning.
+* Forum topic scanning.
+* Incremental synchronization.
+* Large chat collections.
+* Multiple concurrent requests.
+* FLOOD_WAIT handling.
+* Cancellation and retry recovery.
+
+Add tests for cooldown behavior and concurrent access.
+
+⸻
+
+STEP 5 — HARDEN YOUTUBE SESSION AND APP BACKUP SECURITY
+
+Priority: P1
+
+Audit finding:
+
+YouTubeSessionCookieManager stores encrypted credentials in SecureCredentialStore but also writes a plaintext cookies.txt file.
+
+AndroidManifest.xml currently allows backup, while backup rule files contain inactive or incomplete template rules.
+
+Affected files:
+
+* data/youtube/YouTubeSessionCookieManager.kt
+* AndroidManifest.xml
+* res/xml/backup_rules.xml
+* res/xml/data_extraction_rules.xml
+* core/util/SecureCredentialStore.kt
+* relevant YouTube tests
+
+Tasks:
+
+1. Trace all reads and writes of cookies.txt.
+2. Determine whether the plaintext file is actually required by any networking component.
+3. If unused, remove plaintext cookie export.
+4. Preserve the encrypted cookie storage mechanism.
+5. Ensure cookie retrieval still works through SecureCredentialStore.
+6. Verify YouTube authentication remains functional after removing redundant plaintext storage.
+7. Review all other sensitive files stored under filesDir.
+8. Identify TDLib session directories.
+9. Identify encrypted preference storage.
+10. Identify databases and sensitive settings.
+11. Review Android Auto Backup rules.
+12. Exclude sensitive credentials, Telegram session files, plaintext cookies, and other sensitive application data from inappropriate backup locations.
+13. Consider disabling backup entirely only if necessary and after evaluating legitimate user data backup requirements.
+14. Preserve normal backup behavior for non-sensitive user data if safely possible.
+15. Review WebView navigation restrictions in YouTubeAuthScreen.
+16. Prevent authentication WebView navigation to unexpected third-party domains.
+17. Preserve required Google and YouTube authentication redirects.
+18. Remove deprecated or unnecessary WebView settings only when safe.
+
+Do not break Google login.
+
+Do not clear existing encrypted credentials.
+
+Do not invalidate existing Telegram sessions.
+
+Validation:
+
+* Fresh YouTube authentication.
+* Existing authenticated session.
+* Cookie persistence after process restart.
+* YouTube search.
+* Stream resolution.
+* Download.
+* Session expiration and reauthentication.
+* Backup configuration inspection.
+
+Update security documentation in README.md.
+
+⸻
+
+STEP 6 — UNIFY NETWORK PROXY FOR YOUTUBE STREAMING AND DOWNLOADS
+
+Priority: P1
+
+Audit finding:
+
+YouTube search and downloads use NetworkProxyManager’s OkHttp client, but ExoPlayer streaming creates DefaultHttpDataSource.Factory directly.
+
+This causes playback to bypass configured proxy settings.
+
+Additional issues include global Authenticator handling, HTTP 407 retries, client rebuild synchronization, and WorkManager cold starts.
+
+Affected files:
+
+* audio/DualPlayerCrossfadeController.kt
+* integrations/NetworkProxyManager.kt
+* data/youtube/YouTubeDownloadWorker.kt
+* app/build.gradle.kts
+* gradle/libs.versions.toml
+
+Tasks:
+
+1. Trace all network paths used by YouTube Music.
+2. Identify which requests currently use NetworkProxyManager.
+3. Add the appropriate Media3 OkHttp data source dependency only if required.
+4. Configure ExoPlayer HTTP streaming to use the existing proxy-managed OkHttp client.
+5. Preserve Telegram tg:// streaming.
+6. Preserve local file streaming.
+7. Preserve content:// streaming.
+8. Preserve YouTube request cookies and required headers.
+9. Preserve redirect handling.
+10. Preserve existing stream caching.
+11. Prevent proxy authentication retry loops.
+12. Detect repeated HTTP 407 authentication failures.
+13. Synchronize HTTP client reconfiguration safely.
+14. Ensure obsolete clients are shut down appropriately without interrupting active requests.
+15. Ensure YouTubeDownloadWorker initializes proxy configuration correctly during cold WorkManager startup.
+16. Avoid unsafe JVM-global Authenticator changes where a scoped authentication approach is possible.
+17. Preserve HTTP and SOCKS5 support.
+18. Preserve proxy password encryption.
+
+Do not create a second unrelated proxy configuration system.
+
+Do not force proxy usage for Telegram unless it is already supported and intended.
+
+Validation:
+
+* No proxy.
+* HTTP proxy.
+* Authenticated HTTP proxy.
+* SOCKS5 proxy.
+* Invalid proxy credentials.
+* Proxy disabled while app is running.
+* Proxy configuration changed while app is running.
+* YouTube search.
+* YouTube streaming.
+* YouTube background download.
+* Cold WorkManager startup.
+
+Update README proxy documentation.
+
+⸻
+
+STEP 7 — COMPLETE USER PLAYLISTS AND DATABASE INTEGRITY
+
+Priority: P1
+
+Audit finding:
+
+User playlist database operations and M3U import/export exist, but the UI does not fully expose them.
+
+The addTrackToPlaylist() method is not connected to the UI.
+
+Playlist cards have no functional detail destination.
+
+PlaylistTrackCrossRef also lacks proper deletion cleanup.
+
+Affected files:
+
+* ui/screens/LibraryScreen.kt
+* ui/components/NowPlayingMoreSheets.kt
+* ui/components/AppleMusicComponents.kt
+* ui/viewmodel/MusicPlayerViewModel.kt
+* integrations/PlaylistAndSmartMixManager.kt
+* data/local/Entities.kt
+* data/local/Daos.kt
+* data/local/MusicPlayerDatabase.kt
+
+Tasks:
+
+A. Playlist Detail
+
+1. Add a functional playlist detail destination or bottom sheet consistent with the existing design.
+2. Clicking a user playlist must open its tracks.
+3. Display playlist artwork or an existing fallback.
+4. Display playlist name.
+5. Display track count.
+6. Display track list.
+7. Support playback of the playlist.
+8. Support shuffle playback.
+9. Support adding tracks.
+10. Support removing tracks.
+11. Support reordering tracks where practical.
+12. Support playlist deletion with confirmation.
+13. Preserve existing Smart Playlist behavior.
+14. Preserve existing M3U import/export.
+
+B. Add to Playlist
+
+Connect addTrackToPlaylist() to real UI interactions.
+
+Add an Add to Playlist action to appropriate existing track menus and Now Playing menus.
+
+Allow users to select an existing playlist.
+
+Provide useful feedback after adding a track.
+
+Prevent duplicate playlist entries according to existing playlist rules.
+
+C. Database Integrity
+
+1. Inspect PlaylistTrackCrossRef relationships.
+2. Ensure deleting a track removes obsolete playlist references.
+3. Ensure deleting a playlist removes its associated cross-reference rows.
+4. Prefer explicit DAO cleanup if adding foreign keys would create unnecessary migration risk.
+5. If foreign keys are introduced, increment Room schema version correctly.
+6. Add a non-destructive migration.
+7. Preserve every existing playlist and track.
+8. Never reset the database.
+9. Preserve playlist ordering.
+10. Ensure playlist counts remain correct.
+
+D. Offline Library Reconciliation
+
+Inspect OfflineMusicRepository.upsertAndMergeOfflineTracks.
+
+Ensure missing physical files can be identified during a full library scan.
+
+Do not automatically delete valid database entries simply because a temporary URI cannot be accessed.
+
+Only reconcile entries when the source is conclusively unavailable.
+
+Never delete Telegram cloud references because a local cache file is missing.
+
+Validation:
+
+* Create playlist.
+* Add track.
+* Add duplicate track.
+* Open playlist.
+* Play playlist.
+* Shuffle playlist.
+* Remove track.
+* Delete playlist.
+* Import M3U.
+* Export M3U.
+* Restart app.
+* Verify persistence.
+* Verify Room migration from existing schema versions.
+
+Add DAO and Compose tests where practical.
+
+⸻
+
+STEP 8 — COMPLETE ANDROID AUTO INTEGRATION
+
+Priority: P1
+
+Audit finding:
+
+MusicLibraryService returns empty results for NODE_PLAYLISTS.
+
+Some un-downloaded YouTube Music items are also assigned unresolved YouTube watch URLs instead of playable stream URLs.
+
+Affected files:
+
+* audio/MusicLibraryService.kt
+* data/youtube/YouTubeMusicRepository.kt
+* audio/DualPlayerCrossfadeController.kt
+* playlist DAO and related repository components
+
+Tasks:
+
+1. Inspect the existing MediaLibraryService browse tree.
+2. Implement playlist browsing using the existing Room playlist database.
+3. Return playlist children correctly.
+4. Preserve existing favorites and library browsing.
+5. Preserve Android Auto-compatible media metadata.
+6. Ensure media IDs remain stable.
+7. Resolve YouTube Music streams when an Android Auto selection requires a playable stream.
+8. Preserve Telegram progressive streaming.
+9. Preserve local offline playback.
+10. Prevent long blocking network operations inside MediaLibraryService binder callbacks.
+11. Use appropriate asynchronous Media3 APIs and existing coroutines.
+12. Respect Android Auto callback timeouts.
+13. Handle authentication failures gracefully.
+14. Handle unavailable cloud tracks.
+15. Avoid duplicating track resolution logic unnecessarily.
+
+Validation:
+
+* Android Auto connection.
+* Browse offline library.
+* Browse playlists.
+* Browse Telegram tracks.
+* Browse YouTube Music tracks.
+* Play downloaded tracks.
+* Play non-downloaded YouTube tracks.
+* Next/previous.
+* Pause/resume.
+* Disconnect and reconnect.
+
+Do not break the existing notification or MediaSession implementation.
+
+⸻
+
+STEP 9 — STORAGE, TAG EDITING, WIDGETS AND LOG EXPORT
+
+Priority: P2
+
+Affected files:
+
+* ui/viewmodel/MusicPlayerViewModel.kt
+* data/storage/AudioTagEditor.kt
+* widget/WidgetStateManager.kt
+* data/storage/OfflineMusicRepository.kt
+* integrations/ActivityLogger.kt
+* relevant storage and UI components
+
+A. Asynchronous log export
+
+Audit finding:
+
+buildExportLogsIntent() uses runBlocking on the main thread.
+
+Tasks:
+
+1. Move database log retrieval to an IO coroutine.
+2. Preserve the existing export format.
+3. Preserve FileProvider behavior.
+4. Show appropriate loading and failure feedback.
+5. Prevent duplicate export requests.
+6. Preserve the existing Settings UI.
+
+B. Audio tag editing
+
+Audit finding:
+
+AudioTagEditor loads the entire audio file into memory, potentially using up to 80 MB.
+
+It also lacks a complete recoverable permission flow for certain content:// URIs.
+
+Tasks:
+
+1. Review existing tag read/write behavior.
+2. Reduce unnecessary large ByteArray allocations.
+3. Use temporary files or streaming-based operations where safe.
+4. Preserve MP3 ID3v2.3 writing.
+5. Preserve FLAC VorbisComment writing.
+6. Preserve M4A atom editing.
+7. Handle Android 10+ MediaStore write permission requirements.
+8. Use a user-confirmed recoverable permission flow when needed.
+9. Preserve SAF document handling.
+10. Prevent partial file corruption when writes fail.
+11. Ensure temporary files are cleaned up safely.
+
+Do not rewrite supported metadata formats.
+
+C. Widget artwork
+
+Audit finding:
+
+WidgetStateManager.decodeWidgetArtwork() does not properly handle remote HTTPS artwork URLs.
+
+Tasks:
+
+1. Inspect Glance widget artwork loading.
+2. Add safe artwork caching or retrieval for remote images.
+3. Preserve local artwork behavior.
+4. Preserve existing placeholder behavior when unavailable.
+5. Avoid excessive network downloads.
+6. Respect cache limits.
+7. Avoid blocking widget rendering.
+8. Handle expired artwork URLs.
+
+D. Offline file reconciliation
+
+Improve missing local file detection and stale database entry handling.
+
+Do not delete files automatically.
+
+Do not delete cloud source records.
+
+Do not modify valid file references unnecessarily.
+
+Validation:
+
+* Export logs.
+* Export under database contention.
+* Edit metadata for local MP3.
+* Edit metadata for FLAC.
+* Edit metadata for M4A.
+* SAF files.
+* Large audio files.
+* Android 10+ storage permissions.
+* Widget local artwork.
+* Widget remote artwork.
+* Missing artwork.
+* Missing physical audio files.
+
+⸻
+
+STEP 10 — PERFORMANCE AND MAINTAINABILITY
+
+Priority: P2
+
+The existing application has large classes, especially:
+
+* MusicPlayerViewModel.kt
+* DualPlayerCrossfadeController.kt
+
+There are also several unused dependencies and deprecation warnings.
+
+IMPORTANT:
+
+This step must not turn into a large architecture rewrite.
+
+Tasks:
+
+1. Profile or inspect the current application before optimization.
+2. Identify actual performance bottlenecks.
+3. Avoid speculative optimizations.
+4. Reduce unnecessary main-thread work.
+5. Reduce redundant database queries.
+6. Prevent duplicate network requests.
+7. Review unnecessary Flow collection.
+8. Review unnecessary Compose recompositions.
+9. Review excessive object allocations in playback and scanning.
+10. Review cache memory behavior.
+11. Review coroutine cancellation.
+12. Review long-running jobs.
+13. Review resource cleanup.
+14. Identify genuinely unused dependencies.
+15. Remove unused dependencies only after verifying no Gradle plugin, reflection, annotation processor, or runtime dependency requires them.
+16. Remove unnecessary CI steps only after verification.
+17. Address deprecated APIs selectively.
+18. Preserve all existing behavior.
+
+For oversized classes:
+
+* Do not split them automatically.
+* Identify logical extraction boundaries.
+* Prefer small internal helpers when they clearly improve maintainability.
+* Keep public interfaces stable.
+* Avoid changing constructor contracts unnecessarily.
+* Do not change playback threading or ownership semantics.
+
+Only implement low-risk optimizations supported by evidence.
+
+Validation:
+
+* Existing unit tests.
+* Existing Robolectric tests.
+* Playback performance.
+* Library loading.
+* Telegram scanning.
+* YouTube search.
+* Cache eviction.
+* Compose navigation.
+* Background playback.
+
+Record before/after observations where measurable.
+
+Do not invent benchmark improvements.
+
+⸻
+
+STEP 11 — LIGHTWEIGHT UI AND ANIMATION POLISH
+
+Priority: P2
+
+The current application already has three themes:
+
+* Light.
+* Dark OLED.
+* Liquid Glass.
+
+Preserve all three.
+
+The goal is subtle polish, not a redesign.
+
+Tasks:
+
+1. Inspect existing navigation and screen transitions.
+2. Add lightweight transitions only where they improve usability.
+3. Improve mini-player expansion and collapse transitions.
+4. Improve Now Playing sheet transitions.
+5. Improve tab switching feedback.
+6. Preserve scroll positions.
+7. Avoid expensive blur and excessive transparency.
+8. Avoid large particle effects or continuously running animations.
+9. Avoid unnecessary recomposition.
+10. Respect system animation settings where practical.
+11. Preserve responsive layouts.
+12. Preserve Vietnamese localization.
+13. Preserve accessibility and touch targets.
+
+Do not introduce a large animation dependency.
+
+Do not change the existing visual identity.
+
+Validate on both small phones and larger tablet layouts.
+
+⸻
+
+STEP 12 — OPTIONAL ADVANCED MUSIC FEATURES
+
+Priority: P3
+
+Only implement features that can integrate safely with the existing architecture.
+
+Before implementing any feature, inspect whether a similar capability already exists.
+
+Do not duplicate existing systems.
+
+Potential improvements:
+
+A. Better Offline Library
+
+* More reliable download state tracking.
+* Interrupted download recovery.
+* Better duplicate detection.
+* Missing file detection.
+* Storage usage information.
+* Safer cache cleanup.
+* Better offline availability indicators.
+
+B. Playback Experience
+
+* Persistent queue.
+* Better playback history.
+* Recently played section.
+* Better queue restoration.
+* Improved track metadata.
+* Better artwork caching.
+
+C. Smart Music
+
+* Smarter automatic playlists.
+* Listening behavior-based recommendations.
+* Better Smart Mix generation.
+* Improved track grouping.
+* Optional BPM-based filtering using existing metadata extraction.
+
+D. Backup and Restore
+
+Consider a user-controlled backup mechanism for:
+
+* Playlists.
+* Favorites.
+* Settings.
+* Listening history.
+* Library metadata.
+
+Strictly exclude:
+
+* Telegram authentication sessions.
+* YouTube authentication cookies.
+* API secrets.
+* Private credentials.
+
+Never automatically upload personal data to an external service.
+
+E. Diagnostics
+
+Improve Activity Logs to help users understand:
+
+* Telegram sync failures.
+* YouTube stream resolution failures.
+* Download errors.
+* Storage problems.
+* Playback errors.
+* Cache problems.
+
+Never log authentication tokens or sensitive account information.
+
+For every advanced feature, evaluate:
+
+* Actual user benefit.
+* Development complexity.
+* Memory impact.
+* Battery impact.
+* Storage impact.
+* Compatibility.
+* Regression risk.
+
+Do not implement optional features if they would destabilize existing core functionality.
+
+⸻
+
+STEP 13 — TESTING AND REGRESSION
+
+After implementing the steps above, run a comprehensive regression audit.
+
+Use the existing test suite.
+
+Existing test files include:
+
+* MusicPlayerEngineTests
+* TelegramStreamingBoundsRobolectricTest
+* YouTubeUpgradeRobolectricTest
+* AiSmartPlaylistAndYouTubeRadioRobolectricTest
+* LocalMusicScannerRobolectricTest
+* NowPlayingCastAndTagRobolectricTest
+* OnboardingAndLiquidGlassModalRobolectricTest
+* PerformanceAuditRobolectricTest
+* ExampleUnitTest
+* ExampleRobolectricTest
+
+Also inspect the Android instrumented test configuration.
+
+Do not delete existing tests.
+
+Do not weaken assertions just to make tests pass.
+
+Add focused regression tests for every important bug fixed.
+
+Required build verification
+
+Run the following when supported by the environment:
+
+1. ./gradlew clean
+2. ./gradlew :app:compileDebugKotlin
+3. ./gradlew :app:compileDebugJavaWithJavac
+4. ./gradlew :app:testDebugUnitTest
+5. ./gradlew :app:assembleDebug
+
+Run connected instrumented tests only when an appropriate emulator/device is available.
+
+If any command fails:
+
+* Identify the actual failure.
+* Determine whether it was introduced by your changes.
+* Fix introduced regressions.
+* Do not hide failures.
+* Do not report unexecuted tests as successful.
+
+Manual regression checklist
+
+Playback:
+
+* Offline playback.
+* Telegram playback.
+* YouTube Music playback.
+* Crossfade.
+* EQ.
+* ReplayGain.
+* Queue.
+* Shuffle.
+* Repeat.
+* Sleep timer.
+* Background playback.
+* Notification controls.
+* Lock-screen lyrics.
+
+Telegram:
+
+* Login.
+* Existing session restoration.
+* Multiple account slots.
+* Chat scanning.
+* Forum topics.
+* Incremental sync.
+* Progressive streaming.
+* Download.
+* Error recovery.
+
+YouTube:
+
+* Authentication.
+* Search.
+* Playlist browsing.
+* Stream resolution.
+* Opus-first selection.
+* Download.
+* Offline playback.
+* Proxy.
+* Cookie persistence.
+
+Storage:
+
+* Local music scanning.
+* SAF.
+* MediaStore.
+* Offline downloads.
+* Metadata editing.
+* Cache eviction.
+* Database persistence.
+
+UI:
+
+* Navigation.
+* Library.
+* Search.
+* Settings.
+* User playlists.
+* Smart playlists.
+* All themes.
+* Widgets.
+* Android Auto.
+* Cast.
+
+⸻
+
+STEP 14 — UPDATE README.md AND GITHUB DOCUMENTATION
+
+The README was already comprehensively updated during the previous audit.
+
+Do not replace it with a generic template.
+
+Read the current README and preserve its useful documentation.
+
+Update it to match the final implementation.
+
+Required documentation:
+
+1. Project overview.
+2. Actual features.
+3. Technology stack.
+4. Architecture.
+5. Project directory structure.
+6. Telegram integration.
+7. YouTube Music integration.
+8. Playback engine.
+9. Audio DSP and EQ.
+10. Crossfade implementation.
+11. Offline storage.
+12. Database schema and migrations.
+13. Authentication and session management.
+14. Proxy configuration.
+15. Installation.
+16. Build instructions.
+17. Configuration and environment variables.
+18. Permissions.
+19. Troubleshooting.
+20. Security and privacy.
+21. Testing instructions.
+22. Known limitations.
+23. Developer maintenance guide.
+24. Regression checklist.
+25. Roadmap and changelog.
+
+Add a feature-to-file mapping so future AI coding assistants can quickly locate the relevant implementation.
+
+Update the Mermaid architecture diagram if the actual architecture changes.
+
+Keep documentation factual.
+
+Never claim that an optional feature is implemented when it is only planned.
+
+Do not publish:
+
+* .env
+* Telegram API Hash
+* Telegram sessions
+* YouTube cookies
+* Signing passwords
+* Private credentials
+* Personal account information
+
+Do not create a LICENSE automatically. The project owner must choose the license.
+
+⸻
+
+STEP 15 — FINAL PROJECT AUDIT
+
+After all implementation steps, perform a final read-only audit.
+
+Compare the resulting project against the original audit.
+
+Report:
+
+A. Completed Fixes
+
+For each REC:
+
+* Original issue.
+* Actual implementation.
+* Files modified.
+* Tests added.
+* Verification results.
+
+B. Remaining Issues
+
+List unresolved issues honestly.
+
+Separate:
+
+* Confirmed bugs.
+* Potential bugs.
+* Environmental limitations.
+* Features not implemented.
+* Optional improvements.
+
+C. Architecture Changes
+
+Explain every architectural change.
+
+Confirm that the application architecture remains compatible with the original project.
+
+D. Database Safety
+
+Confirm:
+
+* Existing Room data is preserved.
+* Migrations are non-destructive.
+* Existing playlist information is preserved.
+* Existing offline music references remain valid.
+
+E. Account and Security Safety
+
+Confirm:
+
+* Telegram sessions are preserved.
+* YouTube credentials remain encrypted.
+* No secrets were added to Git.
+* Sensitive logs were not introduced.
+* Backup rules are correctly configured.
+
+F. Playback Stability
+
+Confirm the final behavior of:
+
+* Player A.
+* Player B.
+* EQ.
+* Crossfade.
+* MediaSession.
+* Background service.
+* Notification.
+* Widgets.
+* Android Auto.
+* Cast.
+
+G. Build Results
+
+Report exact results for:
+
+* Clean build.
+* Kotlin compilation.
+* Java compilation.
+* Unit tests.
+* Robolectric tests.
+* APK assembly.
+* Instrumented tests, if available.
+
+H. Modified Files
+
+Provide a complete list of modified, added, and removed files.
+
+For each file, explain why it changed.
+
+I. Final Recommendation
+
+Recommend the next most valuable development improvement based on the final state of the project.
+
+⸻
+
+EXECUTION STRATEGY
+
+Execute Steps 1 through 15 in order.
+
+Do not ask me for confirmation between steps.
+
+You have authorization to implement the listed improvements within the constraints of this prompt.
+
+However:
+
+* If a change requires destructive database operations, do not perform it.
+* If a fix requires invalidating existing Telegram or YouTube sessions, do not perform it.
+* If a change could delete offline music, do not perform it.
+* If a proposed feature requires a new external service, do not introduce it automatically.
+* If an optional feature creates substantial architectural risk, document it instead of implementing it.
+
+Maintain a clear step completion record in your working context and README changelog.
+
+After each step, validate before proceeding.
+
+If a step encounters a genuine blocker, document it and continue with independent steps.
+
+Do not stop after merely writing a plan. Actually inspect, implement, test, and document the changes.
+
+If the environment imposes execution or context limits, finish the current safe step, preserve a detailed progress report, and identify the exact next unfinished step. Never pretend that all steps were completed.
+
+FINAL OBJECTIVE
+
+Deliver a more stable, secure, maintainable, and feature-complete version of the existing Music Player application.
+
+The final application must retain its original identity and all established capabilities.
+
+The most important priorities are:
+
+1. No regression in existing playback.
+2. No loss of Telegram sessions or offline music.
+3. Reliable dual-player crossfade and EQ.
+4. Safer Telegram request management.
+5. Secure YouTube authentication storage.
+6. Consistent proxy behavior.
+7. Complete playlist functionality.
+8. Reliable Android Auto integration.
+9. Better storage and background reliability.
+10. Clean GitHub documentation and reproducible builds.
+
+Do not sacrifice stability, sound quality, user data, or existing functionality for unnecessary code modernization.
+
+Begin with repository inspection and execute the complete upgrade sequentially.
