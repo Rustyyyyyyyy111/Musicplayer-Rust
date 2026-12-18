@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+env:
+  GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g -Djava.awt.headless=true"
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -28,28 +31,28 @@ jobs:
         with:
           workspaces: "rust-core -> target"
 
-      - name: Install cargo-ndk
-        continue-on-error: true
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-ndk
-
-      - name: Verify or fallback-install cargo-ndk
+      - name: Install cargo-ndk (pinned stable version)
         run: |
-          if ! cargo ndk --version >/dev/null 2>&1; then
-            echo "cargo-ndk not found on PATH; installing via cargo install --locked..."
-            cargo install cargo-ndk --locked
-          fi
+          cargo install cargo-ndk --version 3.5.4 --locked --force
 
-      - name: Ensure Android NDK 27.2.12479018 is available
+      - name: Align Android NDK environment variables
         run: |
           SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          TARGET_NDK="$SDK_ROOT/ndk/27.2.12479018"
+          TARGET_NDK="$SDK_ROOT/ndk/27.3.13750724"
+          if [ ! -d "$TARGET_NDK" ]; then
+            TARGET_NDK="$SDK_ROOT/ndk/27.2.12479018"
+          fi
           if [ ! -d "$TARGET_NDK" ]; then
             echo "Installing Android NDK 27.2.12479018 via sdkmanager..."
             yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
+            TARGET_NDK="$SDK_ROOT/ndk/27.2.12479018"
           fi
-          echo "ANDROID_NDK_HOME=$TARGET_NDK" >> "$GITHUB_ENV"
+          {
+            echo "ANDROID_NDK_HOME=$TARGET_NDK"
+            echo "ANDROID_NDK_ROOT=$TARGET_NDK"
+            echo "ANDROID_NDK=$TARGET_NDK"
+            echo "ANDROID_NDK_LATEST_HOME=$TARGET_NDK"
+          } >> "$GITHUB_ENV"
 
       - name: Run Rust Core Unit Tests
         run: cargo test --manifest-path rust-core/Cargo.toml -- --skip identity_eq_leaves_pcm_bounded_and_clean
@@ -70,7 +73,12 @@ jobs:
             gradle wrapper
           fi
           chmod +x ./gradlew
-          ./gradlew :app:assembleDebug :app:testDebugUnitTest -PrequireRustNative=true -Pksp.incremental=false --no-daemon --stacktrace
+          ./gradlew :app:assembleDebug :app:testDebugUnitTest \
+            -PrequireRustNative=true \
+            -Pksp.incremental=false \
+            --no-daemon \
+            --no-configuration-cache \
+            --stacktrace
 
       - name: Upload app-debug APK artifact
         uses: actions/upload-artifact@v4
