@@ -22,6 +22,11 @@ jobs:
         with:
           targets: aarch64-linux-android
 
+      - name: Cache Rust builds & cargo-ndk
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-core -> target
+
       - name: Install cargo-ndk
         uses: taiki-e/install-action@v2
         with:
