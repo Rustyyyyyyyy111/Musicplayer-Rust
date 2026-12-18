@@ -1,7 +1,5 @@
 name: Build Musicplayer-Rust Debug APK
-git add .github/workflows/build-apk.yml rust-core/src/smart_mix/scoring.rs
-git commit -m "ci: add build-apk workflow and fix smart_mix scoring lifetimes"
-git push origin main
+
 on:
   push:
     branches: [ main, master ]
