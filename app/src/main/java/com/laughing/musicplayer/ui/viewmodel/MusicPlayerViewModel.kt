@@ -29,6 +29,7 @@ import com.laughing.musicplayer.core.model.EqPreset
 import com.laughing.musicplayer.core.model.EqState
 import com.laughing.musicplayer.core.model.GenreType
 import com.laughing.musicplayer.core.model.MusicSource
+import com.laughing.musicplayer.core.model.PlaybackEngineMode
 import com.laughing.musicplayer.core.model.PlaylistItem
 import com.laughing.musicplayer.core.model.ProxyConfig
 import com.laughing.musicplayer.core.model.SmartPlaylistType
@@ -51,6 +52,9 @@ import com.laughing.musicplayer.data.youtube.YouTubeCollectionResult
 import com.laughing.musicplayer.data.youtube.YouTubeExploreMood
 import com.laughing.musicplayer.data.youtube.YouTubeSearchTab
 import com.laughing.musicplayer.lyrics.LyricsResult
+import com.laughing.musicplayer.nativebridge.NativeBridgeStatus
+import com.laughing.musicplayer.nativebridge.RustBridgePayloads
+import com.laughing.musicplayer.nativebridge.RustCoreBridge
 import com.laughing.musicplayer.ui.theme.ArtworkEffectsCache
 import com.laughing.musicplayer.ui.theme.LiquidGlassPalette
 import kotlinx.coroutines.Dispatchers
@@ -239,23 +243,84 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private val _selectedLibrarySource = MutableStateFlow(MusicSource.TELEGRAM)
     val selectedLibrarySource: StateFlow<MusicSource> = _selectedLibrarySource.asStateFlow()
 
-    val libraryArtists: StateFlow<List<ArtistGroup>> = combine(
+    private val _localLibraryQuery = MutableStateFlow("")
+    private val _selectedLibraryArtist = MutableStateFlow<ArtistGroup?>(null)
+    private val _selectedLibraryAlbum = MutableStateFlow<String?>(null)
+    private val _selectedLibraryGenre = MutableStateFlow<GenreType?>(null)
+
+    val librarySourceTracks: StateFlow<List<Track>> = combine(
         allTracks,
+        _selectedLibrarySource
+    ) { tracks, src ->
+        queryTracksWithRustFallback(tracks, filterSource = src)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val libraryLocalFilteredTracks: StateFlow<List<Track>> = combine(
+        allTracks,
+        _localLibraryQuery
+    ) { tracks, query ->
+        val q = query.trim()
+        if (q.isEmpty()) emptyList() else queryTracksWithRustFallback(tracks, query = q)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val libraryArtistDrillTracks: StateFlow<List<Track>> = combine(
+        librarySourceTracks,
+        _selectedLibraryArtist
+    ) { tracks, target ->
+        if (target == null) {
+            emptyList()
+        } else if (target.isTelegramTopic && target.chatId != null && target.threadId != null) {
+            tracks.filter { it.telegramChatId == target.chatId && it.telegramThreadId == target.threadId }
+        } else {
+            tracks.filter { it.artist == target.name }
+        }
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val libraryAlbumDrillTracks: StateFlow<List<Track>> = combine(
+        librarySourceTracks,
+        _selectedLibraryAlbum
+    ) { tracks, album ->
+        if (album == null) emptyList() else tracks.filter { it.album == album }
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val libraryGenreDrillTracks: StateFlow<List<Track>> = combine(
+        allTracks,
+        _selectedLibraryGenre
+    ) { tracks, genre ->
+        if (genre == null) emptyList() else queryTracksWithRustFallback(tracks, filterGenre = genre)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val currentResolvedTrack: StateFlow<Track?> = combine(
+        playbackState.map { it.currentTrack }.distinctUntilChanged(),
+        allTracks
+    ) { rawTrack, tracks ->
+        if (rawTrack == null) null else tracks.firstOrNull { it.id == rawTrack.id } ?: rawTrack
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val libraryArtists: StateFlow<List<ArtistGroup>> = combine(
+        librarySourceTracks,
         telegramTopics,
         _selectedLibrarySource
-    ) { tracks, topics, src ->
-        val filtered = tracks.filter { it.source == src }
+    ) { filtered, topics, src ->
         buildArtistGroups(filtered, if (src == MusicSource.TELEGRAM) topics else emptyList())
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val libraryAlbums: StateFlow<List<AlbumGroup>> = combine(
-        allTracks,
-        _selectedLibrarySource
-    ) { tracks, src ->
-        buildAlbumGroups(tracks.filter { it.source == src })
-    }
+    val libraryAlbums: StateFlow<List<AlbumGroup>> = librarySourceTracks
+        .map { filtered -> buildAlbumGroups(filtered) }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -430,14 +495,16 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     ) { (query, tab, ytSubTab), (tracks, ytRes), (history, suggestionBatch, dismissed) ->
         val trimmed = query.trim()
         val liveById = tracks.associateBy { it.id }
-        val offline = tracks.filter { t ->
-            t.source == MusicSource.OFFLINE &&
-                (trimmed.isEmpty() || matchesSearchQuery(t, trimmed))
-        }
-        val telegram = tracks.filter { t ->
-            t.source == MusicSource.TELEGRAM &&
-                (trimmed.isEmpty() || matchesSearchQuery(t, trimmed))
-        }
+        val offline = queryTracksWithRustFallback(
+            tracks = tracks,
+            filterSource = MusicSource.OFFLINE,
+            query = trimmed
+        )
+        val telegram = queryTracksWithRustFallback(
+            tracks = tracks,
+            filterSource = MusicSource.TELEGRAM,
+            query = trimmed
+        )
         val canShowSuggestions = !dismissed && trimmed.length >= 2
         val activeSuggestions = if (canShowSuggestions && suggestionBatch.query == trimmed) {
             suggestionBatch.items
@@ -918,6 +985,47 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun selectLibrarySource(source: MusicSource) {
         _selectedLibrarySource.value = source
+    }
+
+    fun updateLocalLibraryQuery(query: String) {
+        _localLibraryQuery.value = query
+    }
+
+    fun updateLibraryDrillFilters(
+        artistGroup: ArtistGroup? = null,
+        albumName: String? = null,
+        genre: GenreType? = null
+    ) {
+        _selectedLibraryArtist.value = artistGroup
+        _selectedLibraryAlbum.value = albumName
+        _selectedLibraryGenre.value = genre
+    }
+
+    internal fun queryTracksWithRustFallback(
+        tracks: List<Track>,
+        filterSource: MusicSource? = null,
+        filterGenre: GenreType? = null,
+        query: String = ""
+    ): List<Track> {
+        if (tracks.isEmpty()) return emptyList()
+        val trimmedQuery = query.trim()
+        if (tracks.size >= 48 || trimmedQuery.isNotEmpty()) {
+            RustCoreBridge.queryTracksNative(
+                RustBridgePayloads.encodeQueryRequest(
+                    tracks = tracks,
+                    filterSource = filterSource,
+                    filterGenre = filterGenre,
+                    query = trimmedQuery
+                )
+            )?.let { raw ->
+                RustBridgePayloads.decodeQueryResponse(raw, tracks)?.let { return it }
+            }
+        }
+        return tracks.filter { t ->
+            (filterSource == null || t.source == filterSource) &&
+                (filterGenre == null || t.genre == filterGenre) &&
+                (trimmedQuery.isEmpty() || matchesSearchQuery(t, trimmedQuery))
+        }
     }
 
     fun buildArtistGroups(tracks: List<Track>, topics: List<TelegramTopicItem>): List<ArtistGroup> {
@@ -1890,6 +1998,23 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun setShowLyricsOnLockScreen(enabled: Boolean) = viewModelScope.launch {
         container.settingsDataStore.setShowLyricsOnLockScreen(enabled)
     }
+
+    fun setPlaybackEngineMode(mode: PlaybackEngineMode) = viewModelScope.launch {
+        container.settingsDataStore.setPlaybackEngineMode(mode)
+        postToast(
+            when (mode) {
+                PlaybackEngineMode.EXOPLAYER -> "Đã chọn động cơ phát: ExoPlayer (Media3)"
+                PlaybackEngineMode.RUST_ENGINE ->
+                    if (RustCoreBridge.isNativeAvailable()) {
+                        "Đã bật Rust Audio Engine (AAudio / OpenSL ES)"
+                    } else {
+                        "Đã chọn Rust Audio Engine — thiết bị đang dùng Kotlin Fallback"
+                    }
+            }
+        )
+    }
+
+    fun getRustBridgeStatus(): NativeBridgeStatus = RustCoreBridge.status
     fun setCacheLimitBytes(bytes: Long) = viewModelScope.launch {
         container.settingsDataStore.setCacheLimitBytes(bytes)
         container.cacheManager.enforceCacheLimit()

@@ -15,6 +15,7 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import com.laughing.musicplayer.core.model.CrossfadeOption
 import com.laughing.musicplayer.core.model.EqPreset
 import com.laughing.musicplayer.core.model.EqState
+import com.laughing.musicplayer.core.model.PlaybackEngineMode
 import com.laughing.musicplayer.core.model.ProxyConfig
 import com.laughing.musicplayer.core.model.ProxyType
 import com.laughing.musicplayer.core.model.RepeatMode
@@ -87,7 +88,8 @@ data class UserPreferences(
     val sleepFadeOutEnabled: Boolean = true,
     val scannedFolderUris: Set<String> = emptySet(),
     val hasCompletedPermissionsOnboarding: Boolean = false,
-    val searchHistory: List<String> = emptyList()
+    val searchHistory: List<String> = emptyList(),
+    val playbackEngineMode: PlaybackEngineMode = PlaybackEngineMode.EXOPLAYER
 )
 
 class SettingsDataStore(
@@ -130,6 +132,7 @@ class SettingsDataStore(
         val SCANNED_FOLDER_URIS = stringSetPreferencesKey("scanned_folder_uris")
         val PERMISSIONS_ONBOARDING_COMPLETED = booleanPreferencesKey("permissions_onboarding_completed")
         val SEARCH_HISTORY_JSON = stringPreferencesKey("search_history_json")
+        val PLAYBACK_ENGINE_MODE = stringPreferencesKey("playback_engine_mode")
     }
 
     private val onboardingPrefs by lazy {
@@ -196,8 +199,15 @@ class SettingsDataStore(
             scannedFolderUris = prefs[Keys.SCANNED_FOLDER_URIS] ?: emptySet(),
             hasCompletedPermissionsOnboarding = prefs[Keys.PERMISSIONS_ONBOARDING_COMPLETED]
                 ?: isPermissionsOnboardingCompletedSync(),
-            searchHistory = parseSearchHistoryJson(prefs[Keys.SEARCH_HISTORY_JSON])
+            searchHistory = parseSearchHistoryJson(prefs[Keys.SEARCH_HISTORY_JSON]),
+            playbackEngineMode = prefs[Keys.PLAYBACK_ENGINE_MODE]
+                ?.let { runCatching { PlaybackEngineMode.valueOf(it) }.getOrNull() }
+                ?: PlaybackEngineMode.EXOPLAYER
         )
+    }
+
+    suspend fun setPlaybackEngineMode(mode: PlaybackEngineMode) {
+        dataStore.edit { it[Keys.PLAYBACK_ENGINE_MODE] = mode.name }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {

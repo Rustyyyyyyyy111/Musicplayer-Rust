@@ -2,6 +2,8 @@ package com.laughing.musicplayer.nativebridge
 
 import com.laughing.musicplayer.core.model.DownloadStatus
 import com.laughing.musicplayer.core.model.DuplicateGroup
+import com.laughing.musicplayer.core.model.GenreType
+import com.laughing.musicplayer.core.model.LyricLine
 import com.laughing.musicplayer.core.model.MusicSource
 import com.laughing.musicplayer.core.model.Track
 import com.laughing.musicplayer.data.local.ListeningBehaviorSnapshot
@@ -23,6 +25,54 @@ internal data class RustSmartMixPlan(
     val rankedAllLocalDiscoveryIndices: List<Int>,
     val rankedAllFamiliarIndices: List<Int>
 )
+
+internal data class RustEngineSnapshot(
+    val engineState: Int = 0,
+    val backendKind: Int = 0,
+    val activeSlot: Int = 0,
+    val isCrossfading: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val bufferedMs: Long = 0L,
+    val underruns: Long = 0L,
+    val sampleRateHz: Int = 48_000,
+    val gaplessAdvancedCount: Int = 0
+) {
+    val backendLabel: String
+        get() = when (backendKind) {
+            1 -> "AAudio"
+            2 -> "OpenSL ES"
+            3 -> "Host Mock"
+            else -> "Pending"
+        }
+
+    companion object {
+        const val STATE_IDLE = 0
+        const val STATE_BUFFERING = 1
+        const val STATE_READY = 2
+        const val STATE_PLAYING = 3
+        const val STATE_PAUSED = 4
+        const val STATE_ENDED = 5
+        const val STATE_ERROR = 6
+        const val STATE_NEEDS_EXTERNAL_CODEC = 7
+
+        fun fromLongArray(raw: LongArray): RustEngineSnapshot {
+            if (raw.size < 10) return RustEngineSnapshot()
+            return RustEngineSnapshot(
+                engineState = raw[0].toInt(),
+                backendKind = raw[1].toInt(),
+                activeSlot = raw[2].toInt(),
+                isCrossfading = raw[3] != 0L,
+                positionMs = raw[4].coerceAtLeast(0L),
+                durationMs = raw[5].coerceAtLeast(0L),
+                bufferedMs = raw[6].coerceAtLeast(0L),
+                underruns = raw[7].coerceAtLeast(0L),
+                sampleRateHz = raw[8].toInt().coerceAtLeast(8000),
+                gaplessAdvancedCount = raw[9].toInt().coerceAtLeast(0)
+            )
+        }
+    }
+}
 
 /**
  * Compact little-endian binary wire codecs for batched JNI calls to `rust-core`,
@@ -234,5 +284,57 @@ internal object RustBridgePayloads {
         val bytes = ByteArray(len)
         get(bytes)
         return String(bytes, StandardCharsets.UTF_8)
+    }
+
+    fun decodeLrcResponse(bytes: ByteArray): List<LyricLine>? {
+        return runCatching {
+            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val count = buf.int
+            if (count < 0 || count > 20_000) return null
+            buildList(count) {
+                repeat(count) {
+                    val ts = buf.long
+                    val text = buf.readStr()
+                    val hasRom = buf.get().toInt() != 0
+                    val rom = if (hasRom) buf.readStr() else null
+                    add(LyricLine(timestampMs = ts, text = text, romanization = rom))
+                }
+            }
+        }.getOrNull()
+    }
+
+    fun encodeQueryRequest(
+        tracks: List<Track>,
+        filterSource: MusicSource? = null,
+        filterGenre: GenreType? = null,
+        query: String = ""
+    ): ByteArray {
+        val out = ByteArrayOutputStream(tracks.size * 96 + 32)
+        out.writeI32(filterSource?.ordinal ?: -1)
+        out.writeI32(filterGenre?.ordinal ?: -1)
+        out.writeStr(query)
+        out.writeU32(tracks.size)
+        tracks.forEachIndexed { idx, t ->
+            out.writeU32(idx)
+            out.writeI32(t.source.ordinal)
+            out.writeI32(t.genre.ordinal)
+            out.writeStr("${t.title} ${t.artist} ${t.album} ${t.telegramTopicName.orEmpty()} ${t.fileName}")
+        }
+        return out.toByteArray()
+    }
+
+    fun decodeQueryResponse(bytes: ByteArray, tracks: List<Track>): List<Track>? {
+        return runCatching {
+            val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val count = buf.int
+            if (count < 0 || count > tracks.size) return null
+            buildList(count) {
+                repeat(count) {
+                    val idx = buf.int
+                    if (idx !in tracks.indices) return null
+                    add(tracks[idx])
+                }
+            }
+        }.getOrNull()
     }
 }

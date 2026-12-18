@@ -172,7 +172,7 @@ class MusicLibraryService : MediaLibraryService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val forwardingPlayer = LyricsForwardingPlayer(controller.activePlayer, controller)
+        val forwardingPlayer = LyricsForwardingPlayer(controller.activeMediaPlayer, controller)
         activeForwardingPlayer = forwardingPlayer
         val sessionContext = CarConnectionSafeContext.wrapIfNeeded(this)
         val bitmapLoader = DataSourceBitmapLoader.Builder(this)
@@ -187,7 +187,7 @@ class MusicLibraryService : MediaLibraryService() {
             .setSessionActivity(sessionActivityPendingIntent)
             .build()
 
-        controller.onActivePlayerChanged = { newPlayer ->
+        controller.onActiveMediaPlayerChanged = { newPlayer ->
             val updatedForwardingPlayer = LyricsForwardingPlayer(newPlayer, controller)
             activeForwardingPlayer = updatedForwardingPlayer
             mediaLibrarySession?.player = updatedForwardingPlayer
@@ -199,7 +199,7 @@ class MusicLibraryService : MediaLibraryService() {
                 trackId = controller.playbackState.value.currentTrack?.id,
                 source = controller.playbackState.value.currentTrack?.source,
                 format = controller.playbackState.value.currentTrack?.format,
-                detail = "MediaLibrarySession switched active player cleanly on crossfade handoff"
+                detail = "MediaLibrarySession switched active player cleanly on crossfade/engine handoff"
             )
         }
 
@@ -374,6 +374,7 @@ class MusicLibraryService : MediaLibraryService() {
                 detail = "MusicLibraryService destroyed"
             )
             controller.onActivePlayerChanged = null
+            controller.onActiveMediaPlayerChanged = null
             controller.clearStandbyIfIdle()
         }
         lyricsLoadJob?.cancel()

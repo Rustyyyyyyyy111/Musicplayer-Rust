@@ -1,6 +1,9 @@
 use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion};
 use musicplayer_core::audio::eq::{BiquadEqProcessorCore, EqSettings};
 use musicplayer_core::library::duplicate::{find_duplicates, DuplicateTrackInput};
+use musicplayer_core::audio::resampler::StereoResampler;
+use musicplayer_core::library::query::{query_tracks, LibraryQueryRequest, QueryTrackEntry};
+use musicplayer_core::lyrics::parse_lrc;
 use musicplayer_core::smart_mix::scoring::{plan_smart_mix, SmartMixRequest, SmartMixTrackInput};
 
 fn bench_biquad_eq(c: &mut Criterion) {
@@ -27,6 +30,20 @@ fn bench_biquad_eq(c: &mut Criterion) {
             });
         });
     }
+    group.finish();
+}
+
+fn bench_resampler(c: &mut Criterion) {
+    let mut group = c.benchmark_group("audio_resampler_441_to_48k");
+    let mut resampler = StereoResampler::new(44_100, 48_000);
+    let input = vec![0.25f32; 4096 * 2];
+    let mut out = Vec::with_capacity(4800 * 2);
+    group.bench_function("4096_frames", |b| {
+        b.iter(|| {
+            resampler.process_stereo(black_box(&input), &mut out);
+            black_box(out.len());
+        });
+    });
     group.finish();
 }
 
@@ -96,10 +113,40 @@ fn bench_smart_mix(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_lrc_and_query(c: &mut Criterion) {
+    let mut group = c.benchmark_group("lyrics_and_query");
+    let lrc: String = (0..120)
+        .map(|i| format!("[0{}:12.34] 사랑해 Line number {i}\n", i % 5))
+        .collect();
+    group.bench_function("parse_lrc_120_lines", |b| {
+        b.iter(|| black_box(parse_lrc(black_box(&lrc))));
+    });
+
+    let query_req = LibraryQueryRequest {
+        filter_source: -1,
+        filter_genre: -1,
+        query: "tinh yeu".to_string(),
+        tracks: (0..2000)
+            .map(|i| QueryTrackEntry {
+                index: i,
+                source_ordinal: (i % 3) as i32,
+                genre_ordinal: (i % 10) as i32,
+                search_blob: format!("Bài Hát Tình Yêu Số {i} Nghệ Sĩ {i}"),
+            })
+            .collect(),
+    };
+    group.bench_function("vietnamese_query_2000_tracks", |b| {
+        b.iter(|| black_box(query_tracks(black_box(&query_req))));
+    });
+    group.finish();
+}
+
 criterion_group!(
     benches,
     bench_biquad_eq,
+    bench_resampler,
     bench_duplicate_detector,
-    bench_smart_mix
+    bench_smart_mix,
+    bench_lrc_and_query
 );
 criterion_main!(benches);

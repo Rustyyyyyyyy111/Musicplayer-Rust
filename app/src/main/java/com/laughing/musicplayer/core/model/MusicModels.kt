@@ -1,5 +1,6 @@
 package com.laughing.musicplayer.core.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
 enum class MusicSource(val labelVi: String) {
@@ -12,6 +13,11 @@ enum class ThemeMode(val labelVi: String) {
     LIGHT("Chế độ sáng"),
     DARK("Chế độ tối"),
     LIQUID_GLASS("Liquid Glass")
+}
+
+enum class PlaybackEngineMode(val labelVi: String, val subtitleVi: String) {
+    EXOPLAYER("ExoPlayer (Media3)", "Mặc định ổn định, hỗ trợ Rust Biquad EQ"),
+    RUST_ENGINE("Rust Audio Engine", "Symphonia + AAudio/OpenSL ES + MediaCodec fallback")
 }
 
 enum class AudioFormat(val extension: String, val isLossless: Boolean) {
@@ -139,6 +145,7 @@ enum class LibraryCategory(val labelVi: String) {
     RECENT("Gần đây")
 }
 
+@Immutable
 @Serializable
 data class Track(
     val id: String,
@@ -185,6 +192,7 @@ data class Track(
     val audioCodec: String? = null
 )
 
+@Immutable
 data class ArtistGroup(
     val key: String,
     val name: String,
@@ -196,6 +204,7 @@ data class ArtistGroup(
     val chatTitle: String? = null
 )
 
+@Immutable
 data class AlbumGroup(
     val name: String,
     val artist: String,
@@ -203,6 +212,7 @@ data class AlbumGroup(
     val artworkUri: String? = null
 )
 
+@Immutable
 data class DuplicateGroup(
     val groupId: String,
     val reason: String,
@@ -210,6 +220,7 @@ data class DuplicateGroup(
     val recommendedKeepId: String
 )
 
+@Immutable
 data class TelegramChatItem(
     val chatId: Long,
     val title: String,
@@ -222,6 +233,7 @@ data class TelegramChatItem(
     val lastSyncedEpochMs: Long
 )
 
+@Immutable
 data class TelegramTopicItem(
     val chatId: Long,
     val messageThreadId: Long,
@@ -231,6 +243,7 @@ data class TelegramTopicItem(
     val trackCount: Int
 )
 
+@Immutable
 data class PlaylistItem(
     val id: String,
     val name: String,
@@ -240,6 +253,7 @@ data class PlaylistItem(
     val artworkUri: String? = null
 )
 
+@Immutable
 data class DownloadItem(
     val id: String,
     val trackId: String,
@@ -254,6 +268,7 @@ data class DownloadItem(
     val updatedAtEpochMs: Long = System.currentTimeMillis()
 )
 
+@Immutable
 data class LyricLine(
     val timestampMs: Long,
     val text: String,
@@ -261,6 +276,7 @@ data class LyricLine(
     val romanization: String? = null
 )
 
+@Immutable
 data class EqState(
     val enabled: Boolean = true,
     val preset: EqPreset = EqPreset.FLAT,

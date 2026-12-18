@@ -1,5 +1,7 @@
 pub mod duplicate;
 pub mod hash;
+pub mod metadata;
+pub mod query;
 
 use unicode_normalization::UnicodeNormalization;
 

@@ -186,6 +186,60 @@ impl BiquadEqProcessorCore {
         valid_bytes
     }
 
+    /// Processes interleaved stereo f32 samples in place (`[L, R, ...]`) without allocating.
+    pub fn process_f32_stereo_in_place(&mut self, samples: &mut [f32]) {
+        if samples.len() < 2 {
+            return;
+        }
+        if self.coeffs_dirty {
+            self.recompute_coefficients();
+            self.coeffs_dirty = false;
+        }
+
+        let effective_preamp_db = (if self.settings.enabled {
+            self.settings.preamp_db
+        } else {
+            0.0
+        }) + (if self.settings.loudness_normalization {
+            self.settings.track_loudness_gain_db
+        } else {
+            0.0
+        });
+        let preamp_linear = 10.0_f64.powf(effective_preamp_db as f64 / 20.0);
+        let eq_enabled = self.settings.enabled;
+        let clipping_guard = self.settings.clipping_protection;
+        let channels = self.channel_count.clamp(1, 2);
+
+        for frame in samples.chunks_exact_mut(2) {
+            for (ch, s_ref) in frame.iter_mut().enumerate() {
+                let mut sample = (*s_ref as f64) * preamp_linear;
+                if eq_enabled && ch < channels {
+                    let base = ch * BAND_COUNT;
+                    for band in 0..BAND_COUNT {
+                        let c = &self.coeffs[band];
+                        let idx = base + band;
+                        let y = c.b0 * sample
+                            + c.b1 * self.x1[idx]
+                            + c.b2 * self.x2[idx]
+                            - c.a1 * self.y1[idx]
+                            - c.a2 * self.y2[idx];
+                        self.x2[idx] = self.x1[idx];
+                        self.x1[idx] = sample;
+                        self.y2[idx] = self.y1[idx];
+                        self.y1[idx] = y;
+                        sample = y;
+                    }
+                }
+                if clipping_guard {
+                    sample = soft_clip(sample);
+                } else {
+                    sample = sample.clamp(-1.0, 1.0);
+                }
+                *s_ref = sample as f32;
+            }
+        }
+    }
+
     fn recompute_coefficients(&mut self) {
         let sr = self.sample_rate_hz.max(8_000) as f64;
         let nyquist_limit = sr * 0.45;

@@ -105,6 +105,7 @@ import com.laughing.musicplayer.BuildConfig
 import com.laughing.musicplayer.core.model.CacheLimitOption
 import com.laughing.musicplayer.core.model.DownloadStatus
 import com.laughing.musicplayer.core.model.EqPreset
+import com.laughing.musicplayer.core.model.PlaybackEngineMode
 import com.laughing.musicplayer.core.model.ProxyConfig
 import com.laughing.musicplayer.core.model.ProxyType
 import com.laughing.musicplayer.core.model.TelegramChatType
@@ -142,6 +143,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val colors = LocalMusicPlayerColors.current
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
     val tgAuth by viewModel.telegramAuthState.collectAsStateWithLifecycle()
     val isScanningTg by viewModel.isScanningTelegram.collectAsStateWithLifecycle()
@@ -150,6 +152,9 @@ fun SettingsScreen(
     val offlineScanState by viewModel.offlineScanState.collectAsStateWithLifecycle()
     val isExportingLogs by viewModel.isExportingLogs.collectAsStateWithLifecycle()
     val isResettingPersonalization by viewModel.isResettingPersonalization.collectAsStateWithLifecycle()
+    val rustBridgeStatus = remember(playbackState.activeEngineMode, prefs.playbackEngineMode) {
+        viewModel.getRustBridgeStatus()
+    }
     val openScannerSheet = rememberLocalMusicScannerLauncher(viewModel)
 
     LaunchedEffect(viewModel) {
@@ -514,6 +519,88 @@ fun SettingsScreen(
             SettingsSectionHeader("Nhạc và phát lại")
             AppleCard(cornerRadius = 22.dp) {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("setting_playback_engine_card"),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.GraphicEq,
+                                    contentDescription = "Động cơ phát nhạc",
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Column {
+                                    Text(
+                                        text = "Động cơ phát nhạc",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = "Đang chạy: ${playbackState.activeEngineBackendLabel} • Lõi: ${rustBridgeStatus.backendLabel}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val isExoSelected = prefs.playbackEngineMode == PlaybackEngineMode.EXOPLAYER
+                            val isRustSelected = prefs.playbackEngineMode == PlaybackEngineMode.RUST_ENGINE
+                            FilterChip(
+                                selected = isExoSelected,
+                                onClick = { viewModel.setPlaybackEngineMode(PlaybackEngineMode.EXOPLAYER) },
+                                label = {
+                                    Text(
+                                        text = "ExoPlayer (Media3)",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                colors = appleFilterChipColors(),
+                                border = appleFilterChipBorder(isExoSelected),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("engine_mode_exoplayer")
+                            )
+                            FilterChip(
+                                selected = isRustSelected,
+                                onClick = { viewModel.setPlaybackEngineMode(PlaybackEngineMode.RUST_ENGINE) },
+                                label = {
+                                    Text(
+                                        text = "Rust Audio Engine",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                colors = appleFilterChipColors(),
+                                border = appleFilterChipBorder(isRustSelected),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("engine_mode_rust")
+                            )
+                        }
+                    }
+                    SettingsDivider()
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -976,7 +1063,7 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Ngôn ngữ mặc định: Tiếng Việt (vi-VN)")
                     Text("Kiến trúc bản dựng: arm64-v8a (không tương thích máy 32-bit hoặc giả lập x86/x86_64)")
-                    Text("Động cơ âm thanh: Media3 ExoPlayer + 10-Band Biquad EQ + Dual-Player Crossfade + Telegram TDLib")
+                    Text("Động cơ âm thanh: ${playbackState.activeEngineBackendLabel} + Rust Core (${rustBridgeStatus.backendLabel}) + 10-Band Biquad EQ + Dual-Deck Crossfade + Telegram TDLib")
                 }
             },
             confirmButton = {
