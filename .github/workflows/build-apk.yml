@@ -15,11 +15,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17 (Temurin)
+      - name: Set up JDK 21 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Rust toolchain (aarch64-linux-android)
         uses: dtolnay/rust-toolchain@stable
@@ -103,6 +103,14 @@ jobs:
             --no-configuration-cache \
             --stacktrace
 
+      - name: Upload Unit Test Report (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report-debug
+          if-no-files-found: ignore
+          path: app/build/reports/tests/testDebugUnitTest/
+
       - name: Run Android Lint (upload report)
         continue-on-error: true
         run: |
@@ -150,12 +158,12 @@ jobs:
         if: steps.check.outputs.enabled == 'true'
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17 (Temurin)
+      - name: Set up JDK 21 (Temurin)
         if: steps.check.outputs.enabled == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Set up Rust toolchain (aarch64-linux-android)
         if: steps.check.outputs.enabled == 'true'
@@ -239,4 +247,3 @@ jobs:
           name: app-release
           if-no-files-found: error
           path: app/build/outputs/apk/release/app-release.apk
-
