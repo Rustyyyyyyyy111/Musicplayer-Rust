@@ -126,6 +126,9 @@ interface TrackDao {
     @Query("UPDATE tracks SET isFavorite = :favorite WHERE id = :trackId")
     suspend fun setFavorite(trackId: String, favorite: Boolean)
 
+    @Query("UPDATE tracks SET isFavorite = :favorite WHERE id IN (:trackIds)")
+    suspend fun setFavoriteForTracks(trackIds: List<String>, favorite: Boolean)
+
     @Query("UPDATE tracks SET genre = :genre, genreManuallyEdited = 1 WHERE id = :trackId")
     suspend fun updateGenre(trackId: String, genre: String)
 
@@ -181,6 +184,12 @@ interface TrackDao {
         bitDepth: Int?,
         durationMs: Long
     )
+
+    @Query("UPDATE tracks SET artworkUri = :artworkUri WHERE id = :trackId")
+    suspend fun updateArtworkUri(trackId: String, artworkUri: String?)
+
+    @Query("UPDATE tracks SET artworkUri = :artworkUri WHERE album = :album AND artist = :artist")
+    suspend fun updateArtworkUriForAlbum(album: String, artist: String, artworkUri: String?)
 
     @Query("""
         UPDATE tracks SET

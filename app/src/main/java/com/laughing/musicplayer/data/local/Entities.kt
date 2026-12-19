@@ -75,9 +75,9 @@ data class TrackEntity(
         title = title,
         artist = artist,
         album = album,
-        source = runCatching { MusicSource.valueOf(source) }.getOrDefault(MusicSource.OFFLINE),
+        source = MUSIC_SOURCE_BY_NAME[source] ?: MusicSource.OFFLINE,
         durationMs = durationMs,
-        format = runCatching { AudioFormat.valueOf(format) }.getOrDefault(AudioFormat.OTHER),
+        format = AUDIO_FORMAT_BY_NAME[format] ?: AudioFormat.OTHER,
         bitrateKbps = bitrateKbps,
         sampleRateHz = sampleRateHz,
         bitDepth = bitDepth,
@@ -98,10 +98,10 @@ data class TrackEntity(
         telegramThreadId = telegramThreadId,
         telegramTopicName = telegramTopicName,
         youtubeVideoId = youtubeVideoId,
-        genre = runCatching { GenreType.valueOf(genre) }.getOrDefault(GenreType.OTHER),
+        genre = GENRE_BY_NAME[genre] ?: GenreType.OTHER,
         genreManuallyEdited = genreManuallyEdited,
         isVoiceMessage = isVoiceMessage,
-        downloadStatus = runCatching { DownloadStatus.valueOf(downloadStatus) }.getOrDefault(DownloadStatus.NONE),
+        downloadStatus = DOWNLOAD_STATUS_BY_NAME[downloadStatus] ?: DownloadStatus.NONE,
         downloadProgress = downloadProgress,
         isFavorite = isFavorite,
         dateAddedEpochMs = dateAddedEpochMs,
@@ -115,6 +115,15 @@ data class TrackEntity(
         audioCodec = audioCodec
     )
 }
+
+private val MUSIC_SOURCE_BY_NAME: Map<String, MusicSource> =
+    MusicSource.entries.associateBy { it.name }
+private val AUDIO_FORMAT_BY_NAME: Map<String, AudioFormat> =
+    AudioFormat.entries.associateBy { it.name }
+private val GENRE_BY_NAME: Map<String, GenreType> =
+    GenreType.entries.associateBy { it.name }
+private val DOWNLOAD_STATUS_BY_NAME: Map<String, DownloadStatus> =
+    DownloadStatus.entries.associateBy { it.name }
 
 fun Track.toEntity(searchBlob: String): TrackEntity = TrackEntity(
     id = id,

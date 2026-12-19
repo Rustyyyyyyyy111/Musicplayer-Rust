@@ -8,7 +8,6 @@ HSPLcom/laughing/musicplayer/nativebridge/RustCoreBridge;->isNativeAvailable()Z
 HSPLcom/laughing/musicplayer/audio/DualPlayerCrossfadeController;-><init>(**)**
 HSPLcom/laughing/musicplayer/audio/DualPlayerCrossfadeController;->getActiveMediaPlayer()Landroidx/media3/common/Player;
 HSPLcom/laughing/musicplayer/audio/DualPlayerCrossfadeController;->getActivePlayer()Landroidx/media3/exoplayer/ExoPlayer;
-HSPLcom/laughing/musicplayer/audio/RustAudioEngineController;->pollSnapshot()Lcom/laughing/musicplayer/nativebridge/RustEngineSnapshot;
 HSPLcom/laughing/musicplayer/ui/viewmodel/MusicPlayerViewModel;->queryTracksWithRustFallback(**)**
 HSPLcom/laughing/musicplayer/lyrics/LyricsEngine;->parseLrc(Ljava/lang/String;)Ljava/util/List;
 HSPLcom/laughing/musicplayer/core/util/VietnameseTextNormalizer;->matches(Ljava/lang/String;Ljava/lang/String;)Z

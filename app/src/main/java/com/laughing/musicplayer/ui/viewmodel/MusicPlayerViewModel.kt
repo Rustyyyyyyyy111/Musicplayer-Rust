@@ -29,7 +29,6 @@ import com.laughing.musicplayer.core.model.EqPreset
 import com.laughing.musicplayer.core.model.EqState
 import com.laughing.musicplayer.core.model.GenreType
 import com.laughing.musicplayer.core.model.MusicSource
-import com.laughing.musicplayer.core.model.PlaybackEngineMode
 import com.laughing.musicplayer.core.model.PlaylistItem
 import com.laughing.musicplayer.core.model.ProxyConfig
 import com.laughing.musicplayer.core.model.SmartPlaylistType
@@ -178,6 +177,28 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         .map { it.isYouTubeLoggedIn }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    val layoutConfig: StateFlow<com.laughing.musicplayer.core.model.AppLayoutConfig> = preferences
+        .map { it.layoutConfig }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            com.laughing.musicplayer.core.model.AppLayoutConfig.DEFAULT
+        )
+
+    fun updateLayoutConfig(config: com.laughing.musicplayer.core.model.AppLayoutConfig) {
+        viewModelScope.launch(Dispatchers.IO) {
+            container.settingsDataStore.saveLayoutConfig(config.sanitized())
+        }
+    }
+
+    fun resetLayoutConfig() {
+        viewModelScope.launch(Dispatchers.IO) {
+            container.settingsDataStore.resetLayoutConfig()
+            postToast("Đã khôi phục bố cục mặc định")
+        }
+    }
+
     val playbackState: StateFlow<PlaybackState> = container.playerController.playbackState
     val playbackProgress: StateFlow<PlaybackProgress> = container.playerController.playbackProgress
 
@@ -236,6 +257,24 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val duplicateGroups: StateFlow<List<DuplicateGroup>> = allTracks
+        .distinctUntilChanged { oldList, newList ->
+            if (oldList.size != newList.size) return@distinctUntilChanged false
+            for (i in oldList.indices) {
+                val a = oldList[i]
+                val b = newList[i]
+                if (a.id != b.id ||
+                    a.fileHash != b.fileHash ||
+                    a.fileSizeBytes != b.fileSizeBytes ||
+                    a.durationMs != b.durationMs ||
+                    a.title != b.title ||
+                    a.artist != b.artist ||
+                    a.localPath != b.localPath
+                ) {
+                    return@distinctUntilChanged false
+                }
+            }
+            true
+        }
         .map { tracks -> DuplicateDetector.findDuplicates(tracks) }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -583,9 +622,6 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     val exportLogIntentEvents: Flow<Intent> = _exportLogIntentEvents.receiveAsFlow()
 
     init {
-        container.playerController.onEngineFallbackNotice = { notice ->
-            postToast(notice)
-        }
         viewModelScope.launch {
             playbackState
                 .map { it.currentTrack }
@@ -1185,6 +1221,166 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun addToQueueNext(track: Track) {
         container.playerController.addToQueueNext(track)
         postToast("Đã thêm '${track.title}' vào phát tiếp theo")
+    }
+
+    private val _queueUndoBanner = MutableStateFlow<Pair<String, com.laughing.musicplayer.audio.QueueSnapshot>?>(null)
+    val queueUndoBanner: StateFlow<Pair<String, com.laughing.musicplayer.audio.QueueSnapshot>?> = _queueUndoBanner.asStateFlow()
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int): Boolean {
+        return container.playerController.moveQueueItem(fromIndex, toIndex)
+    }
+
+    fun removeQueueItemsWithUndo(indices: Set<Int>) {
+        val snapshot = container.playerController.removeQueueItems(indices) ?: return
+        val message = if (indices.size == 1) {
+            "Đã xóa 1 bài khỏi hàng đợi"
+        } else {
+            "Đã xóa ${indices.size} bài khỏi hàng đợi"
+        }
+        _queueUndoBanner.value = message to snapshot
+    }
+
+    fun clearUpcomingQueueWithUndo() {
+        val snapshot = container.playerController.clearUpcomingQueue() ?: return
+        _queueUndoBanner.value = "Đã xóa danh sách chờ tiếp theo" to snapshot
+    }
+
+    fun undoLastQueueChange() {
+        val pending = _queueUndoBanner.value ?: return
+        _queueUndoBanner.value = null
+        container.playerController.restoreQueueSnapshot(pending.second)
+        postToast("Đã hoàn tác thay đổi hàng đợi")
+    }
+
+    fun dismissQueueUndoBanner() {
+        _queueUndoBanner.value = null
+    }
+
+    fun setFavoritesBatch(tracks: List<Track>, favorite: Boolean) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            trackDao.setFavoriteForTracks(tracks.map { it.id }, favorite)
+            postToast(
+                if (favorite) "Đã thêm ${tracks.size} bài vào Yêu thích"
+                else "Đã bỏ thích ${tracks.size} bài hát"
+            )
+        }
+    }
+
+    private val _artworkSearchState = MutableStateFlow<com.laughing.musicplayer.data.storage.ArtworkSearchState>(
+        com.laughing.musicplayer.data.storage.ArtworkSearchState.Idle
+    )
+    val artworkSearchState: StateFlow<com.laughing.musicplayer.data.storage.ArtworkSearchState> = _artworkSearchState.asStateFlow()
+
+    private val _artworkLocalCandidates = MutableStateFlow<List<com.laughing.musicplayer.data.storage.ArtworkCandidate>>(emptyList())
+    val artworkLocalCandidates: StateFlow<List<com.laughing.musicplayer.data.storage.ArtworkCandidate>> = _artworkLocalCandidates.asStateFlow()
+
+    private val _isApplyingArtwork = MutableStateFlow(false)
+    val isApplyingArtwork: StateFlow<Boolean> = _isApplyingArtwork.asStateFlow()
+
+    fun resetArtworkSearchState() {
+        _artworkSearchState.value = com.laughing.musicplayer.data.storage.ArtworkSearchState.Idle
+        _artworkLocalCandidates.value = emptyList()
+    }
+
+    fun loadArtworkLocalCandidates(track: Track) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _artworkLocalCandidates.value = container.albumArtworkManager.discoverLocalCandidates(track)
+        }
+    }
+
+    fun searchOnlineArtwork(query: String, artistHint: String, albumHint: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _artworkSearchState.value = com.laughing.musicplayer.data.storage.ArtworkSearchState.Searching
+            _artworkSearchState.value = container.albumArtworkManager.searchOnlineCovers(query, artistHint, albumHint)
+        }
+    }
+
+    fun applyArtworkCandidate(
+        track: Track,
+        candidate: com.laughing.musicplayer.data.storage.ArtworkCandidate,
+        applyToAlbum: Boolean,
+        embedIntoAudioFile: Boolean,
+        onResult: (com.laughing.musicplayer.data.storage.ArtworkApplyResult) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _isApplyingArtwork.value = true
+            val result = container.albumArtworkManager.applyCandidate(track, candidate, applyToAlbum, embedIntoAudioFile)
+            _isApplyingArtwork.value = false
+            handleArtworkApplyResult(track, result, onResult)
+        }
+    }
+
+    fun applyLocalArtworkUri(
+        track: Track,
+        uri: android.net.Uri,
+        applyToAlbum: Boolean,
+        embedIntoAudioFile: Boolean,
+        onResult: (com.laughing.musicplayer.data.storage.ArtworkApplyResult) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _isApplyingArtwork.value = true
+            val result = container.albumArtworkManager.applyLocalPickerUri(track, uri, applyToAlbum, embedIntoAudioFile)
+            _isApplyingArtwork.value = false
+            handleArtworkApplyResult(track, result, onResult)
+        }
+    }
+
+    fun restoreOriginalArtwork(
+        track: Track,
+        onResult: (com.laughing.musicplayer.data.storage.ArtworkApplyResult) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _isApplyingArtwork.value = true
+            val result = container.albumArtworkManager.restoreOriginalEmbeddedArtwork(track)
+            _isApplyingArtwork.value = false
+            handleArtworkApplyResult(track, result, onResult)
+        }
+    }
+
+    fun removeTrackArtwork(
+        track: Track,
+        applyToAlbum: Boolean,
+        onResult: (com.laughing.musicplayer.data.storage.ArtworkApplyResult) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _isApplyingArtwork.value = true
+            val result = container.albumArtworkManager.removeArtwork(track, applyToAlbum)
+            _isApplyingArtwork.value = false
+            handleArtworkApplyResult(track, result, onResult)
+        }
+    }
+
+    fun refreshArtworkCache(uri: String?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            container.albumArtworkManager.refreshArtworkCache(uri)
+            postToast("Đã làm mới bộ nhớ đệm ảnh bìa")
+        }
+    }
+
+    private suspend fun handleArtworkApplyResult(
+        track: Track,
+        result: com.laughing.musicplayer.data.storage.ArtworkApplyResult,
+        onResult: (com.laughing.musicplayer.data.storage.ArtworkApplyResult) -> Unit
+    ) {
+        when (result) {
+            is com.laughing.musicplayer.data.storage.ArtworkApplyResult.Success -> {
+                val updated = track.copy(artworkUri = result.artworkUri)
+                withContext(Dispatchers.Main) {
+                    container.playerController.refreshTrackMetadata(updated)
+                    onResult(result)
+                }
+                postToast(result.messageVi)
+            }
+            is com.laughing.musicplayer.data.storage.ArtworkApplyResult.RequiresPermission -> {
+                withContext(Dispatchers.Main) { onResult(result) }
+                postToast(result.messageVi)
+            }
+            is com.laughing.musicplayer.data.storage.ArtworkApplyResult.Error -> {
+                withContext(Dispatchers.Main) { onResult(result) }
+                postToast(result.messageVi)
+            }
+        }
     }
 
     fun playTrackByIdFromWidget(trackId: String) {
@@ -1813,6 +2009,19 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         return container.playlistAndSmartMixManager.observeTracksInPlaylist(playlistId)
     }
 
+    fun playPlaylist(playlistId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val tracks = db.playlistDao().getTracksForPlaylistOnce(playlistId).map { it.toDomain() }
+            if (tracks.isEmpty()) {
+                postToast("Playlist này chưa có bài hát nào")
+                return@launch
+            }
+            withContext(Dispatchers.Main) {
+                container.playerController.playQueue(tracks, 0)
+            }
+        }
+    }
+
     fun createPlaylist(name: String) {
         val trimmed = name.trim()
         if (trimmed.isBlank()) return
@@ -1856,6 +2065,19 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             val playlistId = container.playlistAndSmartMixManager.createPlaylist(trimmed)
             container.playlistAndSmartMixManager.addTrackToPlaylist(playlistId, track.id)
             postToast("Đã tạo '$trimmed' và thêm '${track.title}'")
+        }
+    }
+
+    fun createPlaylistAndAddTracks(name: String, tracks: List<Track>) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank() || tracks.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val playlistId = container.playlistAndSmartMixManager.createPlaylist(trimmed)
+            val addedCount = container.playlistAndSmartMixManager.addTracksToPlaylist(
+                playlistId,
+                tracks.map { it.id }
+            )
+            postToast("Đã tạo '$trimmed' và thêm $addedCount bài hát")
         }
     }
 
@@ -2000,26 +2222,6 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun setPreloadNext(enabled: Boolean) = viewModelScope.launch { container.settingsDataStore.setPreloadNextTrack(enabled) }
     fun setShowLyricsOnLockScreen(enabled: Boolean) = viewModelScope.launch {
         container.settingsDataStore.setShowLyricsOnLockScreen(enabled)
-    }
-
-    fun setPlaybackEngineMode(mode: PlaybackEngineMode) = viewModelScope.launch {
-        val currentState = playbackState.value
-        if (currentState.engineSwitchInProgress) return@launch
-        if (preferences.value.playbackEngineMode == mode && currentState.activeEngineMode == mode) {
-            return@launch
-        }
-        container.settingsDataStore.setPlaybackEngineMode(mode)
-        postToast(
-            when (mode) {
-                PlaybackEngineMode.EXOPLAYER -> "Đang chuyển sang ExoPlayer (Media3)..."
-                PlaybackEngineMode.RUST_ENGINE ->
-                    if (RustCoreBridge.isNativeAvailable()) {
-                        "Đang chuyển sang Rust Audio Engine..."
-                    } else {
-                        "Thiết bị chưa có thư viện native Rust — giữ ExoPlayer Fallback"
-                    }
-            }
-        )
     }
 
     fun getRustBridgeStatus(): NativeBridgeStatus = RustCoreBridge.status

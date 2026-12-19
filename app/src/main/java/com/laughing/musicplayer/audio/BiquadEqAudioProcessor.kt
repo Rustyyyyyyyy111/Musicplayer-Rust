@@ -271,8 +271,13 @@ class BiquadEqAudioProcessor : BaseAudioProcessor() {
         for (i in 0 until BAND_COUNT) {
             val gainDb = state.bandGainsDb.getOrElse(i) { 0f }.toDouble().coerceIn(-12.0, 12.0)
             val freq = BAND_FREQUENCIES_HZ[i].toDouble().coerceAtMost(nyquistLimit)
+            val target = coeffs[i]
             if (kotlin.math.abs(gainDb) < 0.05) {
-                coeffs[i] = BiquadCoeff(1.0, 0.0, 0.0, 0.0, 0.0)
+                target.b0 = 1.0
+                target.b1 = 0.0
+                target.b2 = 0.0
+                target.a1 = 0.0
+                target.a2 = 0.0
                 continue
             }
             val a = 10.0.pow(gainDb / 40.0)
@@ -288,13 +293,11 @@ class BiquadEqAudioProcessor : BaseAudioProcessor() {
             val a1 = -2.0 * cosOmega
             val a2 = 1.0 - alpha / a
 
-            coeffs[i] = BiquadCoeff(
-                b0 = b0 / a0,
-                b1 = b1 / a0,
-                b2 = b2 / a0,
-                a1 = a1 / a0,
-                a2 = a2 / a0
-            )
+            target.b0 = b0 / a0
+            target.b1 = b1 / a0
+            target.b2 = b2 / a0
+            target.a1 = a1 / a0
+            target.a2 = a2 / a0
         }
     }
 

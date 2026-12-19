@@ -15,11 +15,6 @@ enum class ThemeMode(val labelVi: String) {
     LIQUID_GLASS("Liquid Glass")
 }
 
-enum class PlaybackEngineMode(val labelVi: String, val subtitleVi: String) {
-    EXOPLAYER("ExoPlayer (Media3)", "Mặc định ổn định, hỗ trợ Rust Biquad EQ"),
-    RUST_ENGINE("Rust Audio Engine", "Symphonia + AAudio/OpenSL ES + MediaCodec fallback")
-}
-
 enum class AudioFormat(val extension: String, val isLossless: Boolean) {
     MP3("mp3", false),
     FLAC("flac", true),

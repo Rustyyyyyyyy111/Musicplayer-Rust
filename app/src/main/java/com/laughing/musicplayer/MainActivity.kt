@@ -64,6 +64,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,6 +73,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -101,6 +104,7 @@ import com.laughing.musicplayer.audio.VoicePlaybackRequest
 import com.laughing.musicplayer.audio.VoicePlaybackResolver
 import com.laughing.musicplayer.core.model.TelegramChatType
 import com.laughing.musicplayer.core.model.ThemeMode
+import com.laughing.musicplayer.core.model.Track
 import com.laughing.musicplayer.core.model.UnifiedSearchTab
 import com.laughing.musicplayer.data.youtube.YouTubeCollectionResult
 import com.laughing.musicplayer.data.youtube.YouTubeSearchTab
@@ -117,6 +121,7 @@ import com.laughing.musicplayer.ui.screens.ActivityLogsScreen
 import com.laughing.musicplayer.ui.screens.CarModeScreen
 import com.laughing.musicplayer.ui.screens.DownloadsManagerScreen
 import com.laughing.musicplayer.ui.screens.EqualizerScreen
+import com.laughing.musicplayer.ui.screens.LayoutCustomizationScreen
 import com.laughing.musicplayer.ui.screens.LibraryScreen
 import com.laughing.musicplayer.ui.screens.ListenNowScreen
 import com.laughing.musicplayer.ui.screens.NowPlayingSheet
@@ -154,6 +159,7 @@ import kotlinx.serialization.Serializable
 @Serializable object DownloadsRoute
 @Serializable object CarModeRoute
 @Serializable object ActivityLogsRoute
+@Serializable object LayoutCustomizationRoute
 
 private data class BottomNavTab(
     val label: String,
@@ -215,13 +221,39 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@Immutable
+private data class RootPlaybackUiSlice(
+    val currentTrack: Track? = null,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val durationMs: Long = 0L
+)
+
 @Composable
 fun MusicPlayerRoot(
     viewModel: MusicPlayerViewModel,
     miniPlayerInactivityTimeoutMs: Long = MINI_PLAYER_INACTIVITY_TIMEOUT_MS
 ) {
-    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
-    val playback by viewModel.playbackState.collectAsStateWithLifecycle()
+    val themeModeFlow = remember(viewModel) {
+        viewModel.preferences
+            .map { it.themeMode }
+            .distinctUntilChanged()
+    }
+    val rootPlaybackFlow = remember(viewModel) {
+        viewModel.playbackState
+            .map { state ->
+                RootPlaybackUiSlice(
+                    currentTrack = state.currentTrack,
+                    isPlaying = state.isPlaying,
+                    isBuffering = state.isBuffering,
+                    durationMs = state.durationMs
+                )
+            }
+            .distinctUntilChanged()
+    }
+    val themeMode by themeModeFlow.collectAsStateWithLifecycle(initialValue = ThemeMode.LIQUID_GLASS)
+    val layoutConfig by viewModel.layoutConfig.collectAsStateWithLifecycle()
+    val playback by rootPlaybackFlow.collectAsStateWithLifecycle(initialValue = RootPlaybackUiSlice())
     val liquidPalette by viewModel.liquidGlassPalette.collectAsStateWithLifecycle()
     val liquidArtwork by viewModel.liquidGlassArtwork.collectAsStateWithLifecycle()
     val permissionsOnboardingCompleted by viewModel.permissionsOnboardingCompleted.collectAsStateWithLifecycle()
@@ -237,7 +269,7 @@ fun MusicPlayerRoot(
     }
 
     MusicPlayerTheme(
-        themeMode = prefs.themeMode,
+        themeMode = themeMode,
         liquidGlassPalette = liquidPalette
     ) {
         val colors = LocalMusicPlayerColors.current
@@ -246,13 +278,19 @@ fun MusicPlayerRoot(
         val currentDestination = backStackEntry?.destination
         val isCarMode = currentDestination?.hasRoute<CarModeRoute>() == true
 
-        val primaryTabs = remember {
-            listOf(
-                BottomNavTab("Nghe nhạc", Icons.Filled.PlayCircle, ListenNowRoute, "nav_listen_now"),
-                BottomNavTab("Thư viện", Icons.Filled.LibraryMusic, LibraryRoute, "nav_library"),
-                BottomNavTab("Tìm kiếm", Icons.Filled.Search, SearchRoute, "nav_search"),
-                BottomNavTab("Cài đặt", Icons.Filled.Settings, SettingsRoute, "nav_settings")
-            )
+        val primaryTabs = remember(layoutConfig.navTabOrder, layoutConfig.hiddenNavTabs) {
+            layoutConfig.visibleNavTabs.map { navTab ->
+                when (navTab) {
+                    com.laughing.musicplayer.core.model.NavTab.LISTEN_NOW ->
+                        BottomNavTab(navTab.labelVi, Icons.Filled.PlayCircle, ListenNowRoute, "nav_listen_now")
+                    com.laughing.musicplayer.core.model.NavTab.LIBRARY ->
+                        BottomNavTab(navTab.labelVi, Icons.Filled.LibraryMusic, LibraryRoute, "nav_library")
+                    com.laughing.musicplayer.core.model.NavTab.SEARCH ->
+                        BottomNavTab(navTab.labelVi, Icons.Filled.Search, SearchRoute, "nav_search")
+                    com.laughing.musicplayer.core.model.NavTab.SETTINGS ->
+                        BottomNavTab(navTab.labelVi, Icons.Filled.Settings, SettingsRoute, "nav_settings")
+                }
+            }
         }
 
         fun navigateTopTab(route: Any) {
@@ -619,7 +657,17 @@ fun MusicPlayerRoot(
                                             } else {
                                                 navigateTopTab(LibraryRoute)
                                             }
+                                        },
+                                        onOpenLayoutCustomization = {
+                                            navController.navigate(LayoutCustomizationRoute)
                                         }
+                                    )
+                                }
+
+                                composable<LayoutCustomizationRoute> {
+                                    LayoutCustomizationScreen(
+                                        viewModel = viewModel,
+                                        onBack = { navController.popBackStack() }
                                     )
                                 }
 
@@ -780,7 +828,6 @@ fun MusicPlayerRoot(
                                 fadeOut(AppleMotion.mediaSpec(false))
                         }
                     ) {
-                        val currentTrack = playback.currentTrack
                         NowPlayingSheet(
                             viewModel = viewModel,
                             onDismiss = { showNowPlaying = false },

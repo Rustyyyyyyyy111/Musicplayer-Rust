@@ -29,12 +29,9 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.laughing.musicplayer.core.model.AudioFormat
 import com.laughing.musicplayer.core.model.EqState
 import com.laughing.musicplayer.core.model.MusicSource
-import com.laughing.musicplayer.core.model.PlaybackEngineMode
 import com.laughing.musicplayer.core.model.RepeatMode
 import com.laughing.musicplayer.core.model.SleepTimerMode
 import com.laughing.musicplayer.core.model.Track
-import com.laughing.musicplayer.nativebridge.RustCoreBridge
-import com.laughing.musicplayer.nativebridge.RustEngineSnapshot
 import com.laughing.musicplayer.core.util.ActivityLogger
 import com.laughing.musicplayer.core.util.ReplayGainExtractor
 import com.laughing.musicplayer.data.local.ListeningBehaviorStore
@@ -100,14 +97,12 @@ data class PlaybackState(
     val sleepFadeOutActive: Boolean = false,
     val effectiveReplayGainDb: Float = 0f,
     val crossfadeActive: Boolean = false,
-    val errorMessage: String? = null,
-    val activeEngineMode: PlaybackEngineMode = PlaybackEngineMode.EXOPLAYER,
-    val activeEngineBackendLabel: String = "ExoPlayer (Media3)",
-    val seekSupported: Boolean = true,
-    val engineSwitchInProgress: Boolean = false,
-    val lifecycleState: PlaybackLifecycleState = PlaybackLifecycleState.IDLE,
-    val activeGenerationId: Long = 0L,
-    val lastEngineFallbackNotice: String? = null
+    val errorMessage: String? = null
+)
+
+data class QueueSnapshot(
+    val queue: List<Track>,
+    val currentIndex: Int
 )
 
 @UnstableApi
@@ -238,63 +233,8 @@ class DualPlayerCrossfadeController(
     var isContinuousRadioActive: (() -> Boolean)? = null
     var onAutoExpandQueue: (suspend (Track, Set<String>) -> List<Track>)? = null
 
-    private val rustAudioEngine = RustAudioEngineController(
-        context = context,
-        telegramCore = telegramCore,
-        telegramFileResolver = telegramFileResolver,
-        cacheManager = cacheManager,
-        proxyManager = proxyManager,
-        logger = logger,
-        scope = ioScope
-    )
-    private var rustPlayerAdapter: RustMedia3PlayerAdapter? = null
-    private var requestedEngineMode: PlaybackEngineMode = PlaybackEngineMode.EXOPLAYER
-    private var rustEndedHandledForSlotRequest = false
-    private var rustCrossfadeTargetIndex: Int? = null
-    private var rustCrossfadeIncomingTrack: Track? = null
-
-    private val engineSwitchCoordinator = EngineSwitchCoordinator(debounceWindowMs = 350L)
-    private var engineSwitchJob: Job? = null
-    @Volatile
-    private var rustForcedFallbackToExo = false
-    @Volatile
-    private var lastResolveStartedAtMs = 0L
-    @Volatile
-    private var lastResolveDurationMs = 0L
-    @Volatile
-    private var lastSeekRequestedAtMs = 0L
-    var onEngineFallbackNotice: ((String) -> Unit)? = null
-
-    private fun isUsingRustEngine(): Boolean {
-        return requestedEngineMode == PlaybackEngineMode.RUST_ENGINE &&
-            RustCoreBridge.isNativeAvailable() &&
-            !rustForcedFallbackToExo
-    }
-
-    private fun ensureRustPlayerAdapter(): RustMedia3PlayerAdapter {
-        return rustPlayerAdapter ?: RustMedia3PlayerAdapter(
-            looper = mainHandler.looper,
-            audioAttributes = mediaAudioAttributes,
-            onPlayRequested = { if (!_playbackState.value.isPlaying) togglePlayPause() },
-            onPauseRequested = { pausePlayback() },
-            onStopRequested = { stopPlayback() },
-            onSeekRequested = { posMs -> seekTo(posMs) },
-            onNextRequested = { skipToNext() },
-            onPreviousRequested = { skipToPrevious() },
-            onRepeatModeRequested = { playerMode ->
-                val mapped = when (playerMode) {
-                    Player.REPEAT_MODE_ONE -> RepeatMode.ONE
-                    Player.REPEAT_MODE_ALL -> RepeatMode.ALL
-                    else -> RepeatMode.OFF
-                }
-                setRepeatMode(mapped)
-            },
-            onShuffleModeRequested = { enabled -> setShuffleEnabled(enabled) }
-        ).also { rustPlayerAdapter = it }
-    }
-
     val activeMediaPlayer: Player
-        get() = if (isUsingRustEngine()) ensureRustPlayerAdapter() else activePlayer
+        get() = activePlayer
 
     private var crossfadeSeconds = 2
     private var autoPlayNext = true
@@ -311,6 +251,7 @@ class DualPlayerCrossfadeController(
     private var autoQueueJob: Job? = null
     private var replayGainJob: Job? = null
     private var networkObserverJob: Job? = null
+    private var queuePersistJob: Job? = null
     private var activeLoadAttempt = 0
     private val playbackRequestCounter = AtomicLong(0L)
     @Volatile
@@ -337,91 +278,8 @@ class DualPlayerCrossfadeController(
 
     init {
         attachListeners(playerA, isSlotA = true)
-        rustAudioEngine.onSlotError = { sessionId, slot, msg, err ->
-            val currentSession = rustAudioEngine.currentSessionId()
-            if (sessionId == currentSession && slot == rustAudioEngine.activeSlot() && isUsingRustEngine() && !released) {
-                val track = _playbackState.value.currentTrack
-                val resumePos = _playbackProgress.value.positionMs.coerceAtLeast(0L)
-                val attemptAtError = activeLoadAttempt
-                val reqId = activePlaybackRequestId
-                scope.launch {
-                    if (track == null) {
-                        failPlayback(msg)
-                    } else {
-                        handleRecoverableTrackError(
-                            track = track,
-                            throwable = err ?: IllegalStateException(msg),
-                            resumePositionMs = resumePos,
-                            attempt = attemptAtError,
-                            requestId = reqId
-                        )
-                    }
-                }
-            }
-        }
-        rustAudioEngine.onSeekCapabilityChanged = { sessionId, supported, httpStatus, ttfbMs ->
-            if (sessionId == rustAudioEngine.currentSessionId() && isUsingRustEngine() && !released) {
-                scope.launch {
-                    if (sessionId == rustAudioEngine.currentSessionId() && _playbackState.value.seekSupported != supported) {
-                        _playbackState.value = _playbackState.value.copy(seekSupported = supported)
-                        syncRustMediaAdapter()
-                    }
-                    logger.log(
-                        "PLAYBACK_METRICS",
-                        "INFO",
-                        "engine=RUST gen=${rustAudioEngine.currentGenerationId()} session=$sessionId http_status=$httpStatus ttfb_ms=$ttfbMs seek_supported=$supported resolve_ms=$lastResolveDurationMs"
-                    )
-                }
-            }
-        }
-        rustAudioEngine.onFirstAudioReady = { sessionId, firstAudioMs ->
-            if (sessionId == rustAudioEngine.currentSessionId() && isUsingRustEngine() && !released) {
-                logger.log(
-                    "PLAYBACK_METRICS",
-                    "INFO",
-                    "engine=RUST gen=${rustAudioEngine.currentGenerationId()} session=$sessionId resolve_ms=$lastResolveDurationMs first_pcm_ms=$firstAudioMs"
-                )
-            }
-        }
-        rustAudioEngine.onSeekApplied = { sessionId, seq, actualMs, elapsedMs ->
-            if (sessionId == rustAudioEngine.currentSessionId() && isUsingRustEngine() && !released) {
-                scope.launch {
-                    if (sessionId == rustAudioEngine.currentSessionId()) {
-                        _playbackProgress.value = _playbackProgress.value.copy(positionMs = actualMs)
-                        _playbackState.value = _playbackState.value.copy(positionMs = actualMs)
-                        syncRustMediaAdapter()
-                        logger.log(
-                            "PLAYBACK_METRICS",
-                            "INFO",
-                            "engine=RUST gen=${rustAudioEngine.currentGenerationId()} session=$sessionId seek_seq=$seq actual_ms=$actualMs seek_ms=$elapsedMs"
-                        )
-                    }
-                }
-            }
-        }
-        rustAudioEngine.onSeekRejected = { sessionId, seq, preservedMs, reason ->
-            if (sessionId == rustAudioEngine.currentSessionId() && isUsingRustEngine() && !released) {
-                scope.launch {
-                    if (sessionId == rustAudioEngine.currentSessionId()) {
-                        val safePos = preservedMs.coerceAtLeast(0L)
-                        _playbackProgress.value = _playbackProgress.value.copy(positionMs = safePos)
-                        _playbackState.value = _playbackState.value.copy(
-                            positionMs = safePos,
-                            seekSupported = if (reason.contains("non_seekable") || reason.contains("unsupported")) false else _playbackState.value.seekSupported
-                        )
-                        syncRustMediaAdapter()
-                        logger.log(
-                            "RUST_SEEK",
-                            "WARN",
-                            "engine=RUST gen=${rustAudioEngine.currentGenerationId()} session=$sessionId seek_seq=$seq rejected reason=$reason preserved_ms=$safePos"
-                        )
-                    }
-                }
-            }
-        }
         observePreferences()
         observeNetworkChanges()
-        startPositionTicker()
     }
 
     internal fun isWakeLockActiveForTest(): Boolean = powerLockHelper.isWakeLockActive()
@@ -434,10 +292,6 @@ class DualPlayerCrossfadeController(
         val st = _playbackState.value
         if (st.isPlaying || st.isBuffering || isCrossfading) return true
         if (activePlayJob?.isActive == true || networkRecoveryJob?.isActive == true) return true
-        if (isUsingRustEngine()) {
-            val rustState = rustAudioEngine.snapshot.value.engineState
-            return !userPaused && (rustState == RustEngineSnapshot.STATE_PLAYING || rustState == RustEngineSnapshot.STATE_BUFFERING)
-        }
         return !userPaused && activePlayer.playWhenReady && activePlayer.mediaItemCount > 0
     }
 
@@ -574,8 +428,7 @@ class DualPlayerCrossfadeController(
         val sleepFadeOutEnabled: Boolean,
         val eqState: EqState,
         val shuffleEnabled: Boolean,
-        val repeatMode: RepeatMode,
-        val playbackEngineMode: PlaybackEngineMode
+        val repeatMode: RepeatMode
     )
 
     private fun observePreferences() {
@@ -588,24 +441,15 @@ class DualPlayerCrossfadeController(
                         sleepFadeOutEnabled = prefs.sleepFadeOutEnabled,
                         eqState = prefs.eqState,
                         shuffleEnabled = prefs.shuffleEnabled,
-                        repeatMode = prefs.repeatMode,
-                        playbackEngineMode = prefs.playbackEngineMode
+                        repeatMode = prefs.repeatMode
                     )
                 }
                 .distinctUntilChanged()
                 .collect { prefs ->
-                    val prevMode = requestedEngineMode
-                    val modeChanged = prevMode != prefs.playbackEngineMode
-                    val prevUsingRust = isUsingRustEngine()
-                    requestedEngineMode = prefs.playbackEngineMode
-
                     crossfadeSeconds = prefs.crossfadeSeconds
                     autoPlayNext = prefs.autoPlayNext
                     sleepFadeOutEnabled = prefs.sleepFadeOutEnabled
                     latestEqState = prefs.eqState
-                    if (rustAudioEngine.isInitialized()) {
-                        rustAudioEngine.setCrossfadeSeconds(prefs.crossfadeSeconds)
-                    }
 
                     val currentTrack = _playbackState.value.currentTrack
                     applyTrackDspSettings(currentTrack, prefs.eqState)
@@ -618,177 +462,9 @@ class DualPlayerCrossfadeController(
                     if (!prefs.sleepFadeOutEnabled && _playbackState.value.sleepFadeOutActive) {
                         activePlayer.volume = 1f
                         standbyIfAllocated()?.volume = 1f
-                        rustAudioEngine.setVolume(1f)
                         _playbackState.value = _playbackState.value.copy(sleepFadeOutActive = false)
                     }
-
-                    if (modeChanged || (prefs.playbackEngineMode == PlaybackEngineMode.RUST_ENGINE && !RustCoreBridge.isNativeAvailable())) {
-                        scheduleEngineSwitch(
-                            targetMode = prefs.playbackEngineMode,
-                            prevUsingRust = prevUsingRust
-                        )
-                    }
                 }
-        }
-    }
-
-    private fun scheduleEngineSwitch(
-        targetMode: PlaybackEngineMode,
-        prevUsingRust: Boolean
-    ) {
-        if (targetMode == PlaybackEngineMode.EXOPLAYER) {
-            rustForcedFallbackToExo = false
-        }
-        val currentEffective = if (prevUsingRust) PlaybackEngineMode.RUST_ENGINE else PlaybackEngineMode.EXOPLAYER
-        val gen = engineSwitchCoordinator.tryBeginSwitch(currentEffective, targetMode)
-            ?: engineSwitchCoordinator.forceNextGeneration()
-
-        engineSwitchJob?.cancel()
-        val wasActivelyPlaying = (_playbackState.value.isPlaying || _playbackState.value.isBuffering) && !userPaused
-        val resumeTrack = _playbackState.value.currentTrack
-        val resumePos = _playbackProgress.value.positionMs.coerceAtLeast(0L)
-
-        _playbackState.value = _playbackState.value.copy(
-            engineSwitchInProgress = true,
-            activeGenerationId = gen,
-            activeEngineBackendLabel = when (targetMode) {
-                PlaybackEngineMode.RUST_ENGINE -> "Đang chuyển sang Rust Engine..."
-                PlaybackEngineMode.EXOPLAYER -> "Đang chuyển sang ExoPlayer..."
-            }
-        )
-        logger.log(
-            "ENGINE_SWITCH",
-            "INFO",
-            "switch_start gen=$gen from=$currentEffective to=$targetMode resumeTrack=${resumeTrack?.id} resumePosMs=$resumePos"
-        )
-
-        engineSwitchJob = scope.launch {
-            val switchStartedMs = System.currentTimeMillis()
-            if (prevUsingRust && targetMode != PlaybackEngineMode.RUST_ENGINE) {
-                rustAudioEngine.stopAsync()
-            } else if (!prevUsingRust && targetMode == PlaybackEngineMode.RUST_ENGINE) {
-                runCatching {
-                    activePlayer.stop()
-                    activePlayer.clearMediaItems()
-                    standbyIfAllocated()?.stop()
-                    standbyIfAllocated()?.clearMediaItems()
-                }
-            }
-
-            if (!engineSwitchCoordinator.isCurrent(gen) || released) return@launch
-
-            if (targetMode == PlaybackEngineMode.RUST_ENGINE) {
-                if (!RustCoreBridge.isNativeAvailable()) {
-                    fallbackToExoPlayerWithNotice(
-                        gen = gen,
-                        reason = "Thiết bị chưa có thư viện native Rust — đã tự chuyển về ExoPlayer.",
-                        backendLabel = "ExoPlayer (Fallback — no native lib)",
-                        resumeTrack = resumeTrack,
-                        resumePos = resumePos,
-                        wasActivelyPlaying = wasActivelyPlaying
-                    )
-                    return@launch
-                }
-
-                rustForcedFallbackToExo = false
-                val initOk = rustAudioEngine.ensureInitializedAsync(RustAudioEngineController.INIT_TIMEOUT_MS)
-                if (!engineSwitchCoordinator.isCurrent(gen) || released) return@launch
-
-                if (!initOk) {
-                    fallbackToExoPlayerWithNotice(
-                        gen = gen,
-                        reason = "Rust Audio Engine khởi tạo quá hạn/lỗi — đã tự chuyển về ExoPlayer.",
-                        backendLabel = "ExoPlayer (Fallback — Rust timeout)",
-                        resumeTrack = resumeTrack,
-                        resumePos = resumePos,
-                        wasActivelyPlaying = wasActivelyPlaying
-                    )
-                    return@launch
-                }
-
-                rustAudioEngine.setGenerationId(gen)
-                rustAudioEngine.setCrossfadeSeconds(crossfadeSeconds)
-                val snap = rustAudioEngine.pollSnapshot()
-                val label = "Rust Engine (${snap.backendLabel})"
-                engineSwitchCoordinator.completeSwitch(gen)
-                _playbackState.value = _playbackState.value.copy(
-                    activeEngineMode = PlaybackEngineMode.RUST_ENGINE,
-                    activeEngineBackendLabel = label,
-                    engineSwitchInProgress = false,
-                    activeGenerationId = gen,
-                    lastEngineFallbackNotice = null
-                )
-                syncRustMediaAdapter()
-                onActiveMediaPlayerChanged?.invoke(activeMediaPlayer)
-                val elapsed = (System.currentTimeMillis() - switchStartedMs).coerceAtLeast(0L)
-                logger.log(
-                    "ENGINE_SWITCH",
-                    "INFO",
-                    "switch_complete gen=$gen engine=RUST elapsed_ms=$elapsed backend=${snap.backendLabel}"
-                )
-                if (wasActivelyPlaying && resumeTrack != null) {
-                    playTrackInternal(
-                        track = resumeTrack,
-                        resetStandby = true,
-                        seekToMs = resumePos
-                    )
-                }
-            } else {
-                rustForcedFallbackToExo = false
-                engineSwitchCoordinator.completeSwitch(gen)
-                _playbackState.value = _playbackState.value.copy(
-                    activeEngineMode = PlaybackEngineMode.EXOPLAYER,
-                    activeEngineBackendLabel = "ExoPlayer (Media3)",
-                    engineSwitchInProgress = false,
-                    seekSupported = true,
-                    activeGenerationId = gen,
-                    lastEngineFallbackNotice = null
-                )
-                onActiveMediaPlayerChanged?.invoke(activeMediaPlayer)
-                val elapsed = (System.currentTimeMillis() - switchStartedMs).coerceAtLeast(0L)
-                logger.log(
-                    "ENGINE_SWITCH",
-                    "INFO",
-                    "switch_complete gen=$gen engine=EXOPLAYER elapsed_ms=$elapsed"
-                )
-                if (wasActivelyPlaying && resumeTrack != null) {
-                    playTrackInternal(
-                        track = resumeTrack,
-                        resetStandby = true,
-                        seekToMs = resumePos
-                    )
-                }
-            }
-        }
-    }
-
-    private fun fallbackToExoPlayerWithNotice(
-        gen: Long,
-        reason: String,
-        backendLabel: String,
-        resumeTrack: Track?,
-        resumePos: Long,
-        wasActivelyPlaying: Boolean
-    ) {
-        rustForcedFallbackToExo = true
-        engineSwitchCoordinator.completeSwitch(gen)
-        _playbackState.value = _playbackState.value.copy(
-            activeEngineMode = PlaybackEngineMode.EXOPLAYER,
-            activeEngineBackendLabel = backendLabel,
-            engineSwitchInProgress = false,
-            seekSupported = true,
-            activeGenerationId = gen,
-            lastEngineFallbackNotice = reason
-        )
-        onActiveMediaPlayerChanged?.invoke(activeMediaPlayer)
-        onEngineFallbackNotice?.invoke(reason)
-        logger.log("ENGINE_SWITCH", "WARN", "fallback_to_exo gen=$gen reason=$reason")
-        if (wasActivelyPlaying && resumeTrack != null) {
-            playTrackInternal(
-                track = resumeTrack,
-                resetStandby = true,
-                seekToMs = resumePos
-            )
         }
     }
 
@@ -818,9 +494,6 @@ class DualPlayerCrossfadeController(
                 val (standbyEq, standbyGain) = resolveTrackEqAndGain(standbyTrack, eqState)
                 standbyEqProcessor.updateSettings(standbyEq, standbyGain)
             }
-            if (rustAudioEngine.isInitialized()) {
-                rustAudioEngine.updateSlotReplayGain(rustAudioEngine.activeSlot(), rawGainDb, resolvedEq)
-            }
         }
         val effectiveGain = if (eqState.loudnessNormalization) rawGainDb else 0f
         if ((targetProcessor == null || targetProcessor === activeEqProcessor) &&
@@ -835,22 +508,56 @@ class DualPlayerCrossfadeController(
         if (!checkpointRestoreStarted.compareAndSet(false, true)) return
         scope.launch(Dispatchers.IO) {
             val prefs = settingsDataStore.preferencesFlow.first()
-            val lastId = prefs.lastTrackId ?: return@launch
-            val track = trackDao.getTrackById(lastId)?.toDomain() ?: return@launch
-            val allTracks = trackDao.getAllTracksOnce().map { it.toDomain() }
-            val queue = if (allTracks.isNotEmpty()) allTracks else listOf(track)
-            val idx = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+            val savedIds = prefs.savedQueueTrackIds
+            val restoredQueue: List<Track>
+            val restoredIndex: Int
+            if (savedIds.isNotEmpty()) {
+                val foundById = trackDao.getTracksByIds(savedIds).associateBy { it.id }
+                val ordered = savedIds.mapNotNull { foundById[it]?.toDomain() }
+                if (ordered.isNotEmpty()) {
+                    restoredQueue = ordered
+                    val lastId = prefs.lastTrackId
+                    val matchedByLastId = if (lastId != null) ordered.indexOfFirst { it.id == lastId } else -1
+                    restoredIndex = if (matchedByLastId >= 0) {
+                        matchedByLastId
+                    } else {
+                        prefs.savedQueueIndex.coerceIn(0, ordered.lastIndex)
+                    }
+                } else {
+                    restoredQueue = emptyList()
+                    restoredIndex = 0
+                }
+            } else {
+                restoredQueue = emptyList()
+                restoredIndex = 0
+            }
+
+            val queue: List<Track>
+            val idx: Int
+            val track: Track
+            if (restoredQueue.isNotEmpty()) {
+                queue = restoredQueue
+                idx = restoredIndex
+                track = queue[idx]
+            } else {
+                val lastId = prefs.lastTrackId ?: return@launch
+                track = trackDao.getTrackById(lastId)?.toDomain() ?: return@launch
+                val allTracks = trackDao.getAllTracksOnce().map { it.toDomain() }
+                queue = if (allTracks.isNotEmpty()) allTracks else listOf(track)
+                idx = queue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+            }
+            val resumePosMs = if (track.id == prefs.lastTrackId) prefs.lastPositionMs else 0L
             withContext(Dispatchers.Main) {
                 if (_playbackState.value.currentTrack != null) return@withContext
                 _playbackProgress.value = _playbackProgress.value.copy(
-                    positionMs = prefs.lastPositionMs,
+                    positionMs = resumePosMs,
                     durationMs = track.durationMs
                 )
                 _playbackState.value = _playbackState.value.copy(
                     currentTrack = track,
                     queue = queue,
                     currentIndex = idx,
-                    positionMs = prefs.lastPositionMs,
+                    positionMs = resumePosMs,
                     durationMs = track.durationMs
                 )
             }
@@ -867,11 +574,13 @@ class DualPlayerCrossfadeController(
         if (outgoing != null && outgoing.id != tracks[safeIdx].id) {
             recordOutgoingTrackOutcome(forceCompleted = false)
         }
-        _playbackState.value = _playbackState.value.copy(
+        val newState = _playbackState.value.copy(
             queue = tracks,
             currentIndex = safeIdx,
             errorMessage = null
         )
+        _playbackState.value = newState
+        schedulePersistQueueSnapshot(newState)
         playTrackInternal(tracks[safeIdx], resetStandby = true)
     }
 
@@ -890,10 +599,163 @@ class DualPlayerCrossfadeController(
 
     fun addToQueueNext(track: Track) {
         val state = _playbackState.value
+        val previousNextId = peekSequentialNextTrackId(state)
         val mutable = state.queue.toMutableList()
         val insertPos = (state.currentIndex + 1).coerceIn(0, mutable.size)
         mutable.add(insertPos, track)
-        _playbackState.value = state.copy(queue = mutable)
+        val newState = state.copy(queue = mutable)
+        _playbackState.value = newState
+        retargetStandbyCrossfadeIfNeeded(previousNextId, newState)
+        schedulePersistQueueSnapshot(newState)
+    }
+
+    /**
+     * Crossfade-safe queue reorder. Keeps current playback uninterrupted and updates
+     * currentIndex accurately even when moving across or dragging the active track.
+     */
+    fun moveQueueItem(fromIndex: Int, toIndex: Int): Boolean {
+        val state = _playbackState.value
+        val size = state.queue.size
+        if (fromIndex !in 0 until size || toIndex !in 0 until size || fromIndex == toIndex) {
+            return false
+        }
+        val previousNextId = peekSequentialNextTrackId(state)
+        val mutable = state.queue.toMutableList()
+        val moved = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, moved)
+        val newCurrentIndex = when {
+            state.currentIndex == fromIndex -> toIndex
+            fromIndex < state.currentIndex && toIndex >= state.currentIndex -> state.currentIndex - 1
+            fromIndex > state.currentIndex && toIndex <= state.currentIndex -> state.currentIndex + 1
+            else -> state.currentIndex
+        }.coerceIn(0, mutable.lastIndex)
+        val newState = state.copy(queue = mutable, currentIndex = newCurrentIndex)
+        _playbackState.value = newState
+        retargetStandbyCrossfadeIfNeeded(previousNextId, newState)
+        schedulePersistQueueSnapshot(newState)
+        return true
+    }
+
+    /**
+     * Removes one or more queue entries safely and returns a snapshot for Undo.
+     * Active playback continues uninterrupted unless the currently playing track itself is removed.
+     */
+    fun removeQueueItems(indices: Set<Int>): QueueSnapshot? {
+        val state = _playbackState.value
+        val validIndices = indices.filter { it in state.queue.indices }.toSet()
+        if (validIndices.isEmpty()) return null
+        val snapshot = QueueSnapshot(queue = state.queue, currentIndex = state.currentIndex)
+        val previousNextId = peekSequentialNextTrackId(state)
+        val currentRemoved = state.currentIndex in validIndices
+
+        val newQueue = state.queue.filterIndexed { idx, _ -> idx !in validIndices }
+        if (newQueue.isEmpty()) {
+            cancelActivePlaybackLoad()
+            val clearedState = state.copy(
+                queue = emptyList(),
+                currentIndex = 0,
+                currentTrack = null,
+                isPlaying = false,
+                isBuffering = false,
+                positionMs = 0L,
+                durationMs = 0L
+            )
+            _playbackState.value = clearedState
+            _playbackProgress.value = _playbackProgress.value.copy(positionMs = 0L, durationMs = 0L)
+            schedulePersistQueueSnapshot(clearedState)
+            return snapshot
+        }
+
+        val removedBeforeCurrent = validIndices.count { it < state.currentIndex }
+        val newCurrentIndex = if (currentRemoved) {
+            (state.currentIndex - removedBeforeCurrent).coerceIn(0, newQueue.lastIndex)
+        } else {
+            (state.currentIndex - removedBeforeCurrent).coerceIn(0, newQueue.lastIndex)
+        }
+        val newState = state.copy(queue = newQueue, currentIndex = newCurrentIndex)
+        _playbackState.value = newState
+        schedulePersistQueueSnapshot(newState)
+        if (currentRemoved) {
+            playTrackInternal(newQueue[newCurrentIndex], resetStandby = true)
+        } else {
+            retargetStandbyCrossfadeIfNeeded(previousNextId, newState)
+        }
+        return snapshot
+    }
+
+    /**
+     * Clears all upcoming items after the currently playing track without stopping playback.
+     */
+    fun clearUpcomingQueue(): QueueSnapshot? {
+        val state = _playbackState.value
+        if (state.queue.isEmpty() || state.currentIndex >= state.queue.lastIndex) return null
+        val snapshot = QueueSnapshot(queue = state.queue, currentIndex = state.currentIndex)
+        val previousNextId = peekSequentialNextTrackId(state)
+        val keepCount = (state.currentIndex + 1).coerceIn(1, state.queue.size)
+        val newState = state.copy(queue = state.queue.take(keepCount))
+        _playbackState.value = newState
+        retargetStandbyCrossfadeIfNeeded(previousNextId, newState)
+        schedulePersistQueueSnapshot(newState)
+        return snapshot
+    }
+
+    /**
+     * Restores a previously captured queue snapshot while keeping the active track anchored
+     * to avoid interrupting audio.
+     */
+    fun restoreQueueSnapshot(snapshot: QueueSnapshot) {
+        if (snapshot.queue.isEmpty()) return
+        val state = _playbackState.value
+        val previousNextId = peekSequentialNextTrackId(state)
+        val currentId = state.currentTrack?.id
+        val anchoredIndex = if (currentId != null) {
+            snapshot.queue.indexOfFirst { it.id == currentId }
+        } else {
+            -1
+        }
+        val safeIdx = if (anchoredIndex >= 0) {
+            anchoredIndex
+        } else {
+            snapshot.currentIndex.coerceIn(0, snapshot.queue.lastIndex)
+        }
+        val newState = state.copy(queue = snapshot.queue, currentIndex = safeIdx)
+        _playbackState.value = newState
+        retargetStandbyCrossfadeIfNeeded(previousNextId, newState)
+        schedulePersistQueueSnapshot(newState)
+    }
+
+    private fun peekSequentialNextTrackId(state: PlaybackState): String? {
+        if (state.queue.isEmpty() || state.repeatMode == RepeatMode.ONE) return null
+        val next = state.currentIndex + 1
+        return when {
+            next < state.queue.size -> state.queue[next].id
+            state.repeatMode == RepeatMode.ALL -> state.queue[0].id
+            else -> null
+        }
+    }
+
+    private fun retargetStandbyCrossfadeIfNeeded(previousNextId: String?, newState: PlaybackState) {
+        val newNextId = peekSequentialNextTrackId(newState)
+        val incomingId = crossfadingIncomingTrack?.id
+        val nextChanged = previousNextId != newNextId || (incomingId != null && incomingId != newNextId)
+        if (nextChanged && isCrossfading) {
+            crossfadeJob?.cancel()
+            crossfadeJob = null
+            abortCrossfadeCleanly(activePlayer, standbyIfAllocated(), "queue_mutated")
+        }
+    }
+
+    private fun schedulePersistQueueSnapshot(state: PlaybackState) {
+        if (released) return
+        val ids = state.queue.map { it.id }
+        val idx = state.currentIndex
+        queuePersistJob?.cancel()
+        queuePersistJob = ioScope.launch {
+            delay(250L)
+            runCatching {
+                settingsDataStore.saveQueueSnapshot(ids, idx)
+            }
+        }
     }
 
     /**
@@ -918,7 +780,9 @@ class DualPlayerCrossfadeController(
             existingIds.add(candidate.id) && existingSigs.add(sig)
         }
         if (toAppend.isEmpty()) return 0
-        _playbackState.value = state.copy(queue = state.queue + toAppend)
+        val newState = state.copy(queue = state.queue + toAppend)
+        _playbackState.value = newState
+        schedulePersistQueueSnapshot(newState)
         return toAppend.size
     }
 
@@ -964,22 +828,19 @@ class DualPlayerCrossfadeController(
         replayGainJob = null
         isCrossfading = false
         crossfadingIncomingTrack = null
-        rustCrossfadeIncomingTrack = null
-        rustCrossfadeTargetIndex = null
         currentActiveResolvedMedia = null
         activeLoadAttempt = 0
         runCatching {
             activePlayer.stop()
             activePlayer.clearMediaItems()
         }
-        rustAudioEngine.stop()
+        stopPositionTicker()
         _playbackState.value = _playbackState.value.copy(
             isBuffering = false,
             isPlaying = false,
             crossfadeActive = false,
             errorMessage = null
         )
-        syncRustMediaAdapter()
         syncPowerLocks("cancel_load")
         logger.log("PLAYER", "INFO", "Đã hủy tải luồng phát theo yêu cầu người dùng")
     }
@@ -990,76 +851,6 @@ class DualPlayerCrossfadeController(
             cancelActivePlaybackLoad()
             return
         }
-        if (isUsingRustEngine()) {
-            val snap = rustAudioEngine.pollSnapshot()
-            val rustActive = state.isPlaying ||
-                snap.engineState == RustEngineSnapshot.STATE_PLAYING ||
-                isCrossfading ||
-                (!userPaused && rustAudioEngine.isAsyncOpenPending())
-            if (rustActive) {
-                userPaused = true
-                bufferingWatchdogJob?.cancel()
-                networkRecoveryJob?.cancel()
-                crossfadeJob?.cancel()
-                crossfadeJob = null
-                isCrossfading = false
-                rustAudioEngine.pause()
-                _playbackState.value = _playbackState.value.copy(
-                    isPlaying = false,
-                    isBuffering = false,
-                    crossfadeActive = false,
-                    lifecycleState = PlaybackLifecycleState.PAUSED
-                )
-                syncRustMediaAdapter()
-                syncPowerLocks("rust_user_pause")
-                return
-            }
-            userPaused = false
-            audioFocusSuppressed = false
-            consecutiveTrackFailures = 0
-            val currentMedia = currentActiveResolvedMedia
-            val expiredYouTubeStream = state.currentTrack?.source == MusicSource.YOUTUBE_MUSIC &&
-                currentMedia != null &&
-                PlaybackDiagnostics.isStreamUrlExpiredOrNearExpiry(currentMedia.expiresAtEpochMs)
-            val asyncPending = rustAudioEngine.isAsyncOpenPending()
-            val needsReload = !asyncPending && (
-                rustAudioEngine.activeSlotMedia() == null ||
-                    snap.engineState == RustEngineSnapshot.STATE_IDLE ||
-                    snap.engineState == RustEngineSnapshot.STATE_ERROR ||
-                    expiredYouTubeStream
-                )
-            if (needsReload) {
-                val targetTrack = state.currentTrack
-                    ?: state.queue.getOrNull(state.currentIndex.coerceIn(0, (state.queue.size - 1).coerceAtLeast(0)))
-                    ?: return
-                playTrackInternal(
-                    track = targetTrack,
-                    resetStandby = true,
-                    seekToMs = _playbackProgress.value.positionMs.takeIf { it > 0L } ?: state.positionMs,
-                    attempt = 0,
-                    forceYouTubeRefresh = expiredYouTubeStream
-                )
-                return
-            }
-            if (snap.engineState == RustEngineSnapshot.STATE_ENDED) {
-                rustAudioEngine.requestSeek(0L)
-            }
-            if (!_playbackState.value.sleepFadeOutActive) {
-                rustAudioEngine.setVolume(1f)
-            }
-            onEnsureMediaSessionConnected?.invoke()
-            rustAudioEngine.play()
-            val stillBuffering = asyncPending || snap.engineState == RustEngineSnapshot.STATE_BUFFERING
-            _playbackState.value = _playbackState.value.copy(
-                isPlaying = true,
-                isBuffering = stillBuffering,
-                lifecycleState = if (stillBuffering) PlaybackLifecycleState.BUFFERING else PlaybackLifecycleState.PLAYING
-            )
-            syncRustMediaAdapter()
-            syncPowerLocks("rust_user_resume")
-            return
-        }
-
         val p = activePlayer
         if (p.isPlaying || isCrossfading || (!userPaused && p.playWhenReady && state.isBuffering)) {
             userPaused = true
@@ -1132,67 +923,23 @@ class DualPlayerCrossfadeController(
         if (isCrossfading) {
             crossfadeJob?.cancel()
             crossfadeJob = null
-            if (!isUsingRustEngine()) {
-                abortCrossfadeCleanly(activePlayer, standbyIfAllocated(), "external_pause")
-            } else {
-                isCrossfading = false
-            }
+            abortCrossfadeCleanly(activePlayer, standbyIfAllocated(), "external_pause")
         }
-        if (isUsingRustEngine()) {
-            rustAudioEngine.pause()
-        } else {
-            activePlayer.pause()
-        }
+        activePlayer.pause()
+        stopPositionTicker()
         _playbackState.value = _playbackState.value.copy(
             isPlaying = false,
             isBuffering = false,
             crossfadeActive = false
         )
-        syncRustMediaAdapter()
         syncPowerLocks("external_pause")
     }
 
     fun seekTo(positionMs: Long) {
         val clamped = positionMs.coerceAtLeast(0L)
-        if (isUsingRustEngine()) {
-            if (!_playbackState.value.seekSupported) {
-                val preserved = _playbackProgress.value.positionMs.coerceAtLeast(0L)
-                logger.log(
-                    "RUST_SEEK",
-                    "WARN",
-                    "Seek ignored on non-seekable stream (requested_ms=$clamped preserved_ms=$preserved)"
-                )
-                return
-            }
-            lastSeekRequestedAtMs = System.currentTimeMillis()
-            when (val res = rustAudioEngine.requestSeek(clamped)) {
-                is RustSeekResult.Accepted -> {
-                    _playbackProgress.value = _playbackProgress.value.copy(positionMs = res.targetMs)
-                    _playbackState.value = _playbackState.value.copy(positionMs = res.targetMs)
-                    syncRustMediaAdapter()
-                }
-                is RustSeekResult.RejectedNonSeekable -> {
-                    val safe = res.preservedMs.coerceAtLeast(0L)
-                    _playbackProgress.value = _playbackProgress.value.copy(positionMs = safe)
-                    _playbackState.value = _playbackState.value.copy(
-                        positionMs = safe,
-                        seekSupported = false
-                    )
-                    syncRustMediaAdapter()
-                }
-                is RustSeekResult.Failed -> {
-                    val safe = res.preservedMs.coerceAtLeast(0L)
-                    _playbackProgress.value = _playbackProgress.value.copy(positionMs = safe)
-                    _playbackState.value = _playbackState.value.copy(positionMs = safe)
-                    syncRustMediaAdapter()
-                }
-            }
-            return
-        }
         activePlayer.seekTo(clamped)
         _playbackProgress.value = _playbackProgress.value.copy(positionMs = clamped)
         _playbackState.value = _playbackState.value.copy(positionMs = clamped)
-        syncRustMediaAdapter()
     }
 
     fun skipToNext() {
@@ -1271,11 +1018,7 @@ class DualPlayerCrossfadeController(
 
     fun skipToPrevious() {
         val state = _playbackState.value
-        val curPos = if (isUsingRustEngine()) {
-            _playbackProgress.value.positionMs
-        } else {
-            activePlayer.currentPosition
-        }
+        val curPos = activePlayer.currentPosition
         if (curPos > 3500L) {
             seekTo(0L)
             return
@@ -1345,26 +1088,26 @@ class DualPlayerCrossfadeController(
                 delay(stepMs)
                 remaining = (remaining - stepMs).coerceAtLeast(0L)
                 val fadingNow = sleepFadeOutEnabled && remaining in 1L..SLEEP_FADEOUT_DURATION_MS
-                    if (fadingNow && !isCrossfading) {
-                        val norm = (remaining.toFloat() / SLEEP_FADEOUT_DURATION_MS.toFloat()).coerceIn(0f, 1f)
-                        val vol = (norm * norm).coerceIn(0.02f, 1f)
-                        if (isUsingRustEngine()) rustAudioEngine.setVolume(vol) else activePlayer.volume = vol
-                    }
-                    _playbackProgress.value = _playbackProgress.value.copy(sleepTimerRemainingMs = remaining)
-                    if (_playbackState.value.sleepFadeOutActive != fadingNow) {
-                        _playbackState.value = _playbackState.value.copy(
-                            sleepTimerRemainingMs = remaining,
-                            sleepFadeOutActive = fadingNow
-                        )
-                    }
+                if (fadingNow && !isCrossfading) {
+                    val norm = (remaining.toFloat() / SLEEP_FADEOUT_DURATION_MS.toFloat()).coerceIn(0f, 1f)
+                    val vol = (norm * norm).coerceIn(0.02f, 1f)
+                    activePlayer.volume = vol
                 }
-                triggerSleepTimerPause("Hẹn giờ tắt nhạc ($minutes phút) đã kích hoạt")
+                _playbackProgress.value = _playbackProgress.value.copy(sleepTimerRemainingMs = remaining)
+                if (_playbackState.value.sleepFadeOutActive != fadingNow) {
+                    _playbackState.value = _playbackState.value.copy(
+                        sleepTimerRemainingMs = remaining,
+                        sleepFadeOutActive = fadingNow
+                    )
+                }
             }
+            triggerSleepTimerPause("Hẹn giờ tắt nhạc ($minutes phút) đã kích hoạt")
         }
+    }
 
     fun setSleepTimerEndOfTrack() {
         sleepTimerJob?.cancel()
-        if (isUsingRustEngine()) rustAudioEngine.setVolume(1f) else activePlayer.volume = 1f
+        activePlayer.volume = 1f
         _playbackProgress.value = _playbackProgress.value.copy(sleepTimerRemainingMs = 0L)
         _playbackState.value = _playbackState.value.copy(
             sleepTimerMode = SleepTimerMode.END_OF_CURRENT_TRACK,
@@ -1381,7 +1124,7 @@ class DualPlayerCrossfadeController(
             cancelSleepTimer()
             return
         }
-        if (isUsingRustEngine()) rustAudioEngine.setVolume(1f) else activePlayer.volume = 1f
+        activePlayer.volume = 1f
         _playbackProgress.value = _playbackProgress.value.copy(sleepTimerRemainingMs = 0L)
         _playbackState.value = _playbackState.value.copy(
             sleepTimerMode = SleepTimerMode.AFTER_N_TRACKS,
@@ -1396,7 +1139,6 @@ class DualPlayerCrossfadeController(
         sleepTimerJob?.cancel()
         activePlayer.volume = 1f
         standbyIfAllocated()?.volume = 1f
-        rustAudioEngine.setVolume(1f)
         _playbackProgress.value = _playbackProgress.value.copy(sleepTimerRemainingMs = 0L)
         _playbackState.value = _playbackState.value.copy(
             sleepTimerMode = SleepTimerMode.OFF,
@@ -1414,8 +1156,7 @@ class DualPlayerCrossfadeController(
         standbyIfAllocated()?.pause()
         activePlayer.volume = 1f
         standbyIfAllocated()?.volume = 1f
-        rustAudioEngine.pause()
-        rustAudioEngine.setVolume(1f)
+        stopPositionTicker()
         _playbackProgress.value = _playbackProgress.value.copy(sleepTimerRemainingMs = 0L)
         _playbackState.value = _playbackState.value.copy(
             isPlaying = false,
@@ -1425,7 +1166,6 @@ class DualPlayerCrossfadeController(
             sleepTimerRemainingTracks = 0,
             sleepFadeOutActive = false
         )
-        syncRustMediaAdapter()
         syncPowerLocks("sleep_timer")
         logger.log("PLAYER", "INFO", logMessage)
     }
@@ -1525,8 +1265,7 @@ class DualPlayerCrossfadeController(
         activeLoadAttempt = attempt
         sessionTrackedId = track.id
         sessionOutcomeRecorded = false
-        lastResolveStartedAtMs = System.currentTimeMillis()
-        bufferingStartedAtMs = lastResolveStartedAtMs
+        bufferingStartedAtMs = System.currentTimeMillis()
         if (resetStandby) {
             standbyIfAllocated()?.let { standby ->
                 standby.stop()
@@ -1545,14 +1284,12 @@ class DualPlayerCrossfadeController(
         _playbackState.value = _playbackState.value.copy(
             currentTrack = track,
             isBuffering = true,
-            isPlaying = !userPaused,
+            isPlaying = false,
             positionMs = seekToMs.coerceAtLeast(0L),
             durationMs = initialDur,
             errorMessage = if (preserveErrorMessage) _playbackState.value.errorMessage else null,
             crossfadeActive = false,
-            sleepFadeOutActive = false,
-            lifecycleState = PlaybackLifecycleState.LOADING,
-            seekSupported = true
+            sleepFadeOutActive = false
         )
         syncPowerLocks("load_track_${track.id}_attempt_$attempt")
         onEnsureMediaSessionConnected?.invoke()
@@ -1654,94 +1391,6 @@ class DualPlayerCrossfadeController(
             )
         }
 
-        lastResolveDurationMs = if (lastResolveStartedAtMs > 0L) {
-            (System.currentTimeMillis() - lastResolveStartedAtMs).coerceAtLeast(0L)
-        } else {
-            0L
-        }
-
-        if (isUsingRustEngine()) {
-            rustEndedHandledForSlotRequest = false
-            rustCrossfadeIncomingTrack = null
-            rustCrossfadeTargetIndex = null
-            runCatching {
-                activePlayer.stop()
-                activePlayer.clearMediaItems()
-                standbyIfAllocated()?.stop()
-                standbyIfAllocated()?.clearMediaItems()
-            }
-            onEnsureMediaSessionConnected?.invoke()
-            bufferingStartedAtMs = System.currentTimeMillis()
-            val eqState = activeEqProcessorSnapshot()
-            val rgDb = ReplayGainExtractor.resolvePlaybackLoudnessGainDb(resolvedTrack)
-            val gen = engineSwitchCoordinator.currentGenerationId
-            val isLocalUri = resolvedMedia.uri.startsWith("file://") ||
-                resolvedMedia.uri.startsWith("/") ||
-                resolvedMedia.uri.startsWith("content://")
-            _playbackState.value = _playbackState.value.copy(
-                isPlaying = !userPaused,
-                isBuffering = true,
-                lifecycleState = PlaybackLifecycleState.LOADING,
-                seekSupported = isLocalUri,
-                activeGenerationId = gen
-            )
-            rustAudioEngine.setVolume(1f)
-            rustAudioEngine.setCrossfadeSeconds(crossfadeSeconds)
-            val started = rustAudioEngine.loadActiveTrack(
-                track = resolvedTrack,
-                uri = resolvedMedia.uri,
-                mimeType = resolvedMedia.mimeType,
-                seekToMs = seekToMs,
-                replayGainDb = rgDb,
-                eqState = eqState,
-                generationId = gen
-            )
-            if (started) {
-                rustAudioEngine.play()
-                onActiveMediaPlayerChanged?.invoke(activeMediaPlayer)
-                syncRustMediaAdapter()
-                startBufferingWatchdogIfNeeded(resolvedTrack, seekToMs, attempt, requestId)
-                syncPowerLocks("rust_preparing_${resolvedTrack.id}")
-                scope.launch(Dispatchers.IO) {
-                    trackDao.markPlayed(resolvedTrack.id, System.currentTimeMillis())
-                }
-                PlaybackDiagnostics.logPlaybackEvent(
-                    logger = logger,
-                    category = PlaybackFailureCategory.EXOPLAYER_MEDIA3,
-                    level = "INFO",
-                    trackId = resolvedTrack.id,
-                    source = resolvedTrack.source,
-                    format = resolvedTrack.format,
-                    retryCount = attempt,
-                    redactedTarget = PlaybackDiagnostics.redactStreamUrlForLogs(
-                        resolvedMedia.uri,
-                        resolvedMedia.expiresAtEpochMs
-                    ),
-                    detail = "Prepared Rust Audio Engine gen=$gen resolve_ms=$lastResolveDurationMs (${rustAudioEngine.snapshot.value.backendLabel}) for '${resolvedTrack.title}'"
-                )
-                return
-            } else {
-                val notice = "Rust Audio Engine không thể mở luồng — đã tự chuyển sang ExoPlayer."
-                rustForcedFallbackToExo = true
-                _playbackState.value = _playbackState.value.copy(
-                    activeEngineMode = PlaybackEngineMode.EXOPLAYER,
-                    activeEngineBackendLabel = "ExoPlayer (Fallback — Rust open failed)",
-                    seekSupported = true,
-                    lastEngineFallbackNotice = notice
-                )
-                onEngineFallbackNotice?.invoke(notice)
-                PlaybackDiagnostics.logPlaybackEvent(
-                    logger = logger,
-                    category = PlaybackFailureCategory.EXOPLAYER_MEDIA3,
-                    level = "WARN",
-                    trackId = resolvedTrack.id,
-                    source = resolvedTrack.source,
-                    format = resolvedTrack.format,
-                    detail = "Rust Audio Engine open failed; transparently falling back to ExoPlayer"
-                )
-            }
-        }
-
         val item = buildMediaItem(resolvedTrack, resolvedMedia.uri, resolvedMedia.mimeType)
         onEnsureMediaSessionConnected?.invoke()
         bufferingStartedAtMs = System.currentTimeMillis()
@@ -1767,20 +1416,6 @@ class DualPlayerCrossfadeController(
             retryCount = attempt,
             redactedTarget = PlaybackDiagnostics.redactStreamUrlForLogs(resolvedMedia.uri, resolvedMedia.expiresAtEpochMs),
             detail = "Prepared active ExoPlayer item for '${resolvedTrack.title}'"
-        )
-    }
-
-    private fun activeEqProcessorSnapshot(): EqState = latestEqState
-
-    private fun syncRustMediaAdapter() {
-        val adapter = rustPlayerAdapter ?: return
-        val st = _playbackState.value
-        val prog = _playbackProgress.value
-        adapter.updateFromController(
-            state = st,
-            positionMs = prog.positionMs,
-            durationMs = prog.durationMs,
-            playWhenReady = !userPaused && !audioFocusSuppressed && (st.isPlaying || st.isBuffering)
         )
     }
 
@@ -2298,15 +1933,13 @@ class DualPlayerCrossfadeController(
     ) {
         bufferingWatchdogJob?.cancel()
         val target = track ?: return
-        val usingRust = isUsingRustEngine()
-        if (userPaused || audioFocusSuppressed || (!usingRust && !activePlayer.playWhenReady)) return
+        if (userPaused || audioFocusSuppressed || !activePlayer.playWhenReady) return
         val isOnlineStream = target.localPath.isNullOrBlank() &&
             (target.source == MusicSource.TELEGRAM || target.source == MusicSource.YOUTUBE_MUSIC)
         if (!isOnlineStream) return
         bufferingWatchdogJob = scope.launch {
             delay(bufferingStallTimeoutMs)
-            val stillRust = isUsingRustEngine()
-            if (requestId != activePlaybackRequestId || userPaused || audioFocusSuppressed || (!stillRust && !activePlayer.playWhenReady)) {
+            if (requestId != activePlaybackRequestId || userPaused || audioFocusSuppressed || !activePlayer.playWhenReady) {
                 return@launch
             }
             val current = _playbackState.value
@@ -2316,11 +1949,7 @@ class DualPlayerCrossfadeController(
                     kind = if (!isNetworkConnectedNow()) PlaybackErrorKind.NETWORK_OFFLINE else PlaybackErrorKind.TIMEOUT,
                     message = "Đệm '${target.title}' bị treo (${stalledMs}ms)"
                 )
-                val resumePos = if (stillRust) {
-                    _playbackProgress.value.positionMs.coerceAtLeast(seekToMs).coerceAtLeast(0L)
-                } else {
-                    activePlayer.currentPosition.coerceAtLeast(seekToMs).coerceAtLeast(0L)
-                }
+                val resumePos = activePlayer.currentPosition.coerceAtLeast(seekToMs).coerceAtLeast(0L)
                 handleRecoverableTrackError(
                     track = target,
                     throwable = stallException,
@@ -2337,6 +1966,11 @@ class DualPlayerCrossfadeController(
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isSlotA != activeSlotA) return
                 _playbackState.value = _playbackState.value.copy(isPlaying = isPlaying)
+                if (isPlaying || isCrossfading) {
+                    startPositionTicker()
+                } else {
+                    stopPositionTicker()
+                }
                 syncPowerLocks(if (isPlaying) "is_playing_true" else "is_playing_false")
             }
 
@@ -2590,127 +2224,35 @@ class DualPlayerCrossfadeController(
         }
     }
 
-    private fun startPositionTicker() {
+    private fun stopPositionTicker() {
         tickerJob?.cancel()
+        tickerJob = null
+    }
+
+    private fun startPositionTicker() {
+        if (tickerJob?.isActive == true) return
         tickerJob = scope.launch {
             var tickCount = 0
-            while (true) {
-                val usingRust = isUsingRustEngine() && rustAudioEngine.isInitialized()
-                val pollIntervalMs = if (usingRust) {
-                    if (_playbackState.value.isPlaying || isCrossfading) 150L else 500L
-                } else {
-                    if (_playbackState.value.isPlaying || activePlayer.isPlaying || isCrossfading) 250L else 750L
-                }
-                delay(pollIntervalMs)
+            while (!released && (activePlayer.isPlaying || _playbackState.value.isPlaying || isCrossfading)) {
+                delay(250L)
 
                 val st = _playbackState.value
-                val pos: Long
-                val dur: Long
-                val currentlyPlaying: Boolean
+                val p = activePlayer
+                val pos = p.currentPosition.coerceAtLeast(0L)
+                val currentlyPlaying = p.isPlaying
+                val dur = p.duration.takeIf { it > 0 } ?: st.durationMs
 
-                if (usingRust) {
-                    val snapGen = rustAudioEngine.currentGenerationId()
-                    val snapSession = rustAudioEngine.currentSessionId()
-                    val snap = rustAudioEngine.pollSnapshot()
-                    if (snap.gaplessAdvancedCount > 0 && rustCrossfadeIncomingTrack != null) {
-                        commitRustCrossfadeTransition()
-                    }
-                    val asyncOpen = rustAudioEngine.isAsyncOpenPending()
-                    val activeLoadRunning = activePlayJob?.isActive == true
-                    val reconciled = RustPlaybackStatePolicy.reconcileSnapshot(
-                        snapshot = snap,
-                        snapshotGenerationId = snapGen,
-                        activeGenerationId = engineSwitchCoordinator.currentGenerationId,
-                        snapshotSessionId = snapSession,
-                        activeSessionId = rustAudioEngine.currentSessionId(),
-                        playIntent = !userPaused && _playbackState.value.currentTrack != null && !_playbackState.value.engineSwitchInProgress,
-                        userPaused = userPaused,
-                        audioFocusSuppressed = audioFocusSuppressed,
-                        isAsyncLoadPending = asyncOpen || activeLoadRunning
+                if (st.isPlaying != currentlyPlaying || (dur > 0L && st.durationMs != dur)) {
+                    _playbackState.value = st.copy(
+                        durationMs = dur,
+                        isPlaying = currentlyPlaying,
+                        positionMs = pos
                     )
-                    if (reconciled.ignoreSnapshot) {
-                        continue
-                    }
-
-                    val rawPos = snap.positionMs.coerceAtLeast(0L)
-                    // Do not let an uninitialized 0ms deck wipe the saved resume position during async open.
-                    pos = if (rawPos == 0L && (asyncOpen || activeLoadRunning) && _playbackProgress.value.positionMs > 0L) {
-                        _playbackProgress.value.positionMs
-                    } else {
-                        rawPos
-                    }
-                    dur = snap.durationMs.takeIf { it > 0L } ?: _playbackState.value.durationMs
-                    currentlyPlaying = reconciled.isPlaying
-                    val rustBuffering = reconciled.isBuffering
-
-                    if (snap.engineState == RustEngineSnapshot.STATE_PLAYING || snap.engineState == RustEngineSnapshot.STATE_READY) {
-                        if (!asyncOpen) {
-                            bufferingWatchdogJob?.cancel()
-                            consecutiveTrackFailures = 0
-                            activeLoadAttempt = 0
-                            currentActiveResolvedMedia?.deferredCacheAction?.let { cacheAction ->
-                                currentActiveResolvedMedia = currentActiveResolvedMedia?.copy(deferredCacheAction = null)
-                                cacheYouTubeJob?.cancel()
-                                cacheYouTubeJob = scope.launch(Dispatchers.IO) {
-                                    runCatching { cacheAction() }
-                                }
-                            }
-                        }
-                    }
-                    if (snap.engineState == RustEngineSnapshot.STATE_ENDED &&
-                        !asyncOpen &&
-                        !activeLoadRunning &&
-                        !rustEndedHandledForSlotRequest &&
-                        !userPaused &&
-                        !isCrossfading
-                    ) {
-                        rustEndedHandledForSlotRequest = true
-                        handleTrackEnded()
-                    }
-                    val backendLabel = "Rust Engine (${snap.backendLabel})"
-                    val latestSt = _playbackState.value
-                    val seekCap = rustAudioEngine.isActiveStreamSeekSupported()
-                    if (latestSt.isPlaying != currentlyPlaying ||
-                        latestSt.isBuffering != rustBuffering ||
-                        latestSt.lifecycleState != reconciled.lifecycle ||
-                        latestSt.crossfadeActive != snap.isCrossfading ||
-                        latestSt.activeEngineBackendLabel != backendLabel ||
-                        latestSt.seekSupported != seekCap ||
-                        (dur > 0L && latestSt.durationMs != dur)
-                    ) {
-                        _playbackState.value = latestSt.copy(
-                            durationMs = dur,
-                            isPlaying = currentlyPlaying,
-                            isBuffering = rustBuffering,
-                            positionMs = pos,
-                            crossfadeActive = snap.isCrossfading,
-                            activeEngineMode = PlaybackEngineMode.RUST_ENGINE,
-                            activeEngineBackendLabel = backendLabel,
-                            seekSupported = seekCap,
-                            lifecycleState = reconciled.lifecycle
-                        )
-                        isCrossfading = snap.isCrossfading
-                        syncRustMediaAdapter()
-                    }
-                } else {
-                    val p = activePlayer
-                    pos = p.currentPosition.coerceAtLeast(0L)
-                    currentlyPlaying = p.isPlaying
-                    dur = p.duration.takeIf { it > 0 } ?: st.durationMs
-
-                    if (st.isPlaying != currentlyPlaying || (dur > 0L && st.durationMs != dur)) {
-                        _playbackState.value = st.copy(
-                            durationMs = dur,
-                            isPlaying = currentlyPlaying,
-                            positionMs = pos
-                        )
-                    }
                 }
 
                 val prevProgress = _playbackProgress.value
                 if (prevProgress.positionMs != pos || prevProgress.durationMs != dur) {
                     _playbackProgress.value = prevProgress.copy(positionMs = pos, durationMs = dur)
-                    if (usingRust) syncRustMediaAdapter()
                 }
 
                 tickCount++
@@ -2740,12 +2282,12 @@ class DualPlayerCrossfadeController(
                     if (remaining in 100L..SLEEP_FADEOUT_DURATION_MS) {
                         val norm = (remaining.toFloat() / SLEEP_FADEOUT_DURATION_MS.toFloat()).coerceIn(0f, 1f)
                         val vol = (norm * norm).coerceIn(0.02f, 1f)
-                        if (usingRust) rustAudioEngine.setVolume(vol) else activePlayer.volume = vol
+                        activePlayer.volume = vol
                         if (!latest.sleepFadeOutActive) {
                             _playbackState.value = _playbackState.value.copy(sleepFadeOutActive = true)
                         }
                     } else if (remaining > SLEEP_FADEOUT_DURATION_MS && latest.sleepFadeOutActive) {
-                        if (usingRust) rustAudioEngine.setVolume(1f) else activePlayer.volume = 1f
+                        activePlayer.volume = 1f
                         _playbackState.value = _playbackState.value.copy(sleepFadeOutActive = false)
                     }
                 }
@@ -2754,99 +2296,11 @@ class DualPlayerCrossfadeController(
                 if (!shouldStopAfterThisTrack && fadeMs > 0L && currentlyPlaying && !isCrossfading && dur > fadeMs + 2000L) {
                     val remaining = dur - pos
                     if (remaining in 400L..fadeMs) {
-                        if (usingRust) {
-                            triggerRustCrossfade(fadeMs)
-                        } else {
-                            triggerCrossfade(fadeMs)
-                        }
+                        triggerCrossfade(fadeMs)
                     }
                 }
             }
-        }
-    }
-
-    private fun triggerRustCrossfade(fadeMs: Long) {
-        if (userPaused || audioFocusSuppressed || rustCrossfadeIncomingTrack != null) return
-        val state = _playbackState.value
-        if (state.repeatMode == RepeatMode.ONE) return
-        val nextIdx = computeNextIndex(state, manualSkip = false) ?: return
-        val nextTrack = state.queue[nextIdx]
-        val requestId = activePlaybackRequestId
-        isCrossfading = true
-        rustCrossfadeTargetIndex = nextIdx
-        rustCrossfadeIncomingTrack = nextTrack
-        syncPowerLocks("rust_crossfade_prepare_${nextTrack.id}")
-
-        crossfadeJob?.cancel()
-        crossfadeJob = scope.launch {
-            val resolvedNext = try {
-                withTimeout(resolveTimeoutMs) { resolvePlayableMedia(nextTrack).getOrNull() }
-            } catch (_: TimeoutCancellationException) {
-                null
-            }
-            if (resolvedNext == null || requestId != activePlaybackRequestId || userPaused || audioFocusSuppressed) {
-                isCrossfading = false
-                rustCrossfadeTargetIndex = null
-                rustCrossfadeIncomingTrack = null
-                _playbackState.value = _playbackState.value.copy(crossfadeActive = false)
-                return@launch
-            }
-            val eqState = settingsDataStore.preferencesFlow.first().eqState
-            val resolvedTrack = resolvedNext.updatedTrack
-            val rgDb = ReplayGainExtractor.resolvePlaybackLoudnessGainDb(resolvedTrack)
-            val (standbySlot, loaded) = rustAudioEngine.loadStandbyTrack(
-                track = resolvedTrack,
-                uri = resolvedNext.uri,
-                mimeType = resolvedNext.mimeType,
-                replayGainDb = rgDb,
-                eqState = eqState
-            )
-            if (!loaded) {
-                isCrossfading = false
-                rustCrossfadeTargetIndex = null
-                rustCrossfadeIncomingTrack = null
-                return@launch
-            }
-            rustCrossfadeIncomingTrack = resolvedTrack
-            currentActiveResolvedMedia = resolvedNext
-            rustAudioEngine.setCrossfadeSeconds((fadeMs / 1000L).toInt().coerceAtLeast(1))
-            delay(200L)
-            if (requestId == activePlaybackRequestId && !userPaused && !audioFocusSuppressed) {
-                rustAudioEngine.triggerCrossfadeToSlot(standbySlot)
-                _playbackState.value = _playbackState.value.copy(crossfadeActive = true)
-            }
-        }
-    }
-
-    private fun commitRustCrossfadeTransition() {
-        val nextTrack = rustCrossfadeIncomingTrack ?: return
-        val nextIdx = rustCrossfadeTargetIndex ?: _playbackState.value.currentIndex
-        val outgoingTrack = _playbackState.value.currentTrack
-        rustCrossfadeIncomingTrack = null
-        rustCrossfadeTargetIndex = null
-        rustEndedHandledForSlotRequest = false
-        isCrossfading = false
-
-        val updatedTimerLeft = if (_playbackState.value.sleepTimerMode == SleepTimerMode.AFTER_N_TRACKS) {
-            (_playbackState.value.sleepTimerRemainingTracks - 1).coerceAtLeast(1)
-        } else {
-            _playbackState.value.sleepTimerRemainingTracks
-        }
-        _playbackState.value = _playbackState.value.copy(
-            currentTrack = nextTrack,
-            currentIndex = nextIdx,
-            crossfadeActive = false,
-            sleepTimerRemainingTracks = updatedTimerLeft
-        )
-        sessionTrackedId = nextTrack.id
-        sessionOutcomeRecorded = false
-        launchReplayGainProbeIfNeeded(nextTrack)
-        syncRustMediaAdapter()
-        scope.launch(Dispatchers.IO) {
-            if (outgoingTrack != null) {
-                behaviorStore?.recordTrackOutcome(outgoingTrack, completed = true, skippedEarly = false)
-            }
-            trackDao.markPlayed(nextTrack.id, System.currentTimeMillis())
+            tickerJob = null
         }
     }
 
@@ -3006,6 +2460,9 @@ class DualPlayerCrossfadeController(
             if (incomingBuffering) {
                 startBufferingWatchdogIfNeeded(resolvedNextTrack, incoming.currentPosition.coerceAtLeast(0L), 0, activePlaybackRequestId)
             }
+            if (incoming.isPlaying || incoming.playWhenReady) {
+                startPositionTicker()
+            }
             val prefs = settingsDataStore.preferencesFlow.first()
             applyTrackDspSettings(resolvedNextTrack, prefs.eqState)
             launchReplayGainProbeIfNeeded(resolvedNextTrack)
@@ -3125,8 +2582,6 @@ class DualPlayerCrossfadeController(
         replayGainJob = null
         isCrossfading = false
         crossfadingIncomingTrack = null
-        rustCrossfadeIncomingTrack = null
-        rustCrossfadeTargetIndex = null
         currentActiveResolvedMedia = null
         activeLoadAttempt = 0
         runCatching {
@@ -3143,20 +2598,14 @@ class DualPlayerCrossfadeController(
                 it.setAudioAttributes(mediaAudioAttributes, true)
             }
         }
-        if (rustAudioEngine.isInitialized()) {
-            scope.launch {
-                rustAudioEngine.stopAsync()
-            }
-        }
+        stopPositionTicker()
         _playbackProgress.value = _playbackProgress.value.copy(positionMs = 0L)
         _playbackState.value = _playbackState.value.copy(
             isPlaying = false,
             isBuffering = false,
             crossfadeActive = false,
-            positionMs = 0L,
-            lifecycleState = PlaybackLifecycleState.IDLE
+            positionMs = 0L
         )
-        syncRustMediaAdapter()
         syncPowerLocks("stop_playback")
     }
 
@@ -3169,7 +2618,6 @@ class DualPlayerCrossfadeController(
                 it.volume = 1f
             }
         }
-        rustAudioEngine.clearStandbySlot()
     }
 
     fun release() {
@@ -3184,6 +2632,7 @@ class DualPlayerCrossfadeController(
         autoQueueJob?.cancel()
         replayGainJob?.cancel()
         networkObserverJob?.cancel()
+        queuePersistJob?.cancel()
         tickerJob?.cancel()
         sleepTimerJob?.cancel()
         powerLockHelper.releaseAll("controller_release")
@@ -3195,8 +2644,6 @@ class DualPlayerCrossfadeController(
         }
         eqProcessorA.releaseNative()
         eqProcessorB.releaseNative()
-        rustPlayerAdapter?.release()
-        rustAudioEngine.release()
     }
 
     companion object {

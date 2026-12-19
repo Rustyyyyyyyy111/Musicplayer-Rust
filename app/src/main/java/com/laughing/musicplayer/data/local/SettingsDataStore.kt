@@ -12,10 +12,10 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
+import com.laughing.musicplayer.core.model.AppLayoutConfig
 import com.laughing.musicplayer.core.model.CrossfadeOption
 import com.laughing.musicplayer.core.model.EqPreset
 import com.laughing.musicplayer.core.model.EqState
-import com.laughing.musicplayer.core.model.PlaybackEngineMode
 import com.laughing.musicplayer.core.model.ProxyConfig
 import com.laughing.musicplayer.core.model.ProxyType
 import com.laughing.musicplayer.core.model.RepeatMode
@@ -89,7 +89,9 @@ data class UserPreferences(
     val scannedFolderUris: Set<String> = emptySet(),
     val hasCompletedPermissionsOnboarding: Boolean = false,
     val searchHistory: List<String> = emptyList(),
-    val playbackEngineMode: PlaybackEngineMode = PlaybackEngineMode.EXOPLAYER
+    val savedQueueTrackIds: List<String> = emptyList(),
+    val savedQueueIndex: Int = 0,
+    val layoutConfig: AppLayoutConfig = AppLayoutConfig.DEFAULT
 )
 
 class SettingsDataStore(
@@ -132,7 +134,75 @@ class SettingsDataStore(
         val SCANNED_FOLDER_URIS = stringSetPreferencesKey("scanned_folder_uris")
         val PERMISSIONS_ONBOARDING_COMPLETED = booleanPreferencesKey("permissions_onboarding_completed")
         val SEARCH_HISTORY_JSON = stringPreferencesKey("search_history_json")
-        val PLAYBACK_ENGINE_MODE = stringPreferencesKey("playback_engine_mode")
+        val SAVED_QUEUE_TRACK_IDS = stringPreferencesKey("saved_queue_track_ids")
+        val SAVED_QUEUE_INDEX = intPreferencesKey("saved_queue_index")
+        val LAYOUT_CONFIG_JSON = stringPreferencesKey("layout_config_json")
+    }
+
+    @Volatile
+    private var cachedProxyPassword: String? = null
+
+    @Volatile
+    private var cachedSearchHistoryRaw: String? = null
+
+    @Volatile
+    private var cachedSearchHistoryList: List<String> = emptyList()
+
+    @Volatile
+    private var cachedSavedQueueRaw: String? = null
+
+    @Volatile
+    private var cachedSavedQueueIds: List<String> = emptyList()
+
+    @Volatile
+    private var cachedLayoutConfigRaw: String? = null
+
+    @Volatile
+    private var cachedLayoutConfig: AppLayoutConfig = AppLayoutConfig.DEFAULT
+
+    private fun readProxyPasswordCached(): String {
+        return cachedProxyPassword ?: credentialStore.getSecret("proxy_password").also {
+            cachedProxyPassword = it
+        }
+    }
+
+    private fun parseSearchHistoryCached(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) {
+            cachedSearchHistoryRaw = raw
+            cachedSearchHistoryList = emptyList()
+            return emptyList()
+        }
+        if (raw == cachedSearchHistoryRaw) return cachedSearchHistoryList
+        return parseSearchHistoryJson(raw).also {
+            cachedSearchHistoryRaw = raw
+            cachedSearchHistoryList = it
+        }
+    }
+
+    private fun parseSavedQueueIdsCached(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) {
+            cachedSavedQueueRaw = raw
+            cachedSavedQueueIds = emptyList()
+            return emptyList()
+        }
+        if (raw == cachedSavedQueueRaw) return cachedSavedQueueIds
+        return parseQueueIdsJson(raw).also {
+            cachedSavedQueueRaw = raw
+            cachedSavedQueueIds = it
+        }
+    }
+
+    private fun parseLayoutConfigCached(raw: String?): AppLayoutConfig {
+        if (raw.isNullOrBlank()) {
+            cachedLayoutConfigRaw = raw
+            cachedLayoutConfig = AppLayoutConfig.DEFAULT
+            return AppLayoutConfig.DEFAULT
+        }
+        if (raw == cachedLayoutConfigRaw) return cachedLayoutConfig
+        return AppLayoutConfig.fromJsonString(raw).also {
+            cachedLayoutConfigRaw = raw
+            cachedLayoutConfig = it
+        }
     }
 
     private val onboardingPrefs by lazy {
@@ -186,7 +256,7 @@ class SettingsDataStore(
                 host = prefs[Keys.PROXY_HOST].orEmpty(),
                 port = prefs[Keys.PROXY_PORT] ?: 1080,
                 username = prefs[Keys.PROXY_USER].orEmpty(),
-                password = credentialStore.getSecret("proxy_password")
+                password = readProxyPasswordCached()
             ),
             lastTrackId = prefs[Keys.LAST_TRACK_ID],
             lastPositionMs = prefs[Keys.LAST_POSITION_MS] ?: 0L,
@@ -199,15 +269,11 @@ class SettingsDataStore(
             scannedFolderUris = prefs[Keys.SCANNED_FOLDER_URIS] ?: emptySet(),
             hasCompletedPermissionsOnboarding = prefs[Keys.PERMISSIONS_ONBOARDING_COMPLETED]
                 ?: isPermissionsOnboardingCompletedSync(),
-            searchHistory = parseSearchHistoryJson(prefs[Keys.SEARCH_HISTORY_JSON]),
-            playbackEngineMode = prefs[Keys.PLAYBACK_ENGINE_MODE]
-                ?.let { runCatching { PlaybackEngineMode.valueOf(it) }.getOrNull() }
-                ?: PlaybackEngineMode.EXOPLAYER
+            searchHistory = parseSearchHistoryCached(prefs[Keys.SEARCH_HISTORY_JSON]),
+            savedQueueTrackIds = parseSavedQueueIdsCached(prefs[Keys.SAVED_QUEUE_TRACK_IDS]),
+            savedQueueIndex = (prefs[Keys.SAVED_QUEUE_INDEX] ?: 0).coerceAtLeast(0),
+            layoutConfig = parseLayoutConfigCached(prefs[Keys.LAYOUT_CONFIG_JSON])
         )
-    }
-
-    suspend fun setPlaybackEngineMode(mode: PlaybackEngineMode) {
-        dataStore.edit { it[Keys.PLAYBACK_ENGINE_MODE] = mode.name }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
@@ -269,6 +335,7 @@ class SettingsDataStore(
 
     suspend fun saveProxyConfig(config: ProxyConfig) {
         credentialStore.putSecret("proxy_password", config.password)
+        cachedProxyPassword = config.password
         dataStore.edit {
             it[Keys.PROXY_TYPE] = config.type.name
             it[Keys.PROXY_HOST] = config.host
@@ -357,8 +424,36 @@ class SettingsDataStore(
         }
     }
 
+    suspend fun saveQueueSnapshot(trackIds: List<String>, currentIndex: Int) {
+        val capped = trackIds.filter { it.isNotBlank() }.take(MAX_SAVED_QUEUE_IDS)
+        val safeIdx = if (capped.isEmpty()) 0 else currentIndex.coerceIn(0, capped.lastIndex)
+        dataStore.edit { prefs ->
+            if (capped.isEmpty()) {
+                prefs.remove(Keys.SAVED_QUEUE_TRACK_IDS)
+                prefs[Keys.SAVED_QUEUE_INDEX] = 0
+            } else {
+                prefs[Keys.SAVED_QUEUE_TRACK_IDS] = serializeQueueIdsJson(capped)
+                prefs[Keys.SAVED_QUEUE_INDEX] = safeIdx
+            }
+        }
+    }
+
+    suspend fun saveLayoutConfig(config: AppLayoutConfig) {
+        val json = config.sanitized().toJsonString()
+        dataStore.edit { prefs ->
+            prefs[Keys.LAYOUT_CONFIG_JSON] = json
+        }
+    }
+
+    suspend fun resetLayoutConfig() {
+        dataStore.edit { prefs ->
+            prefs.remove(Keys.LAYOUT_CONFIG_JSON)
+        }
+    }
+
     companion object {
         const val MAX_SEARCH_HISTORY = 20
+        const val MAX_SAVED_QUEUE_IDS = 200
 
         internal fun addSearchHistoryEntry(
             current: List<String>,
@@ -400,6 +495,28 @@ class SettingsDataStore(
         internal fun serializeSearchHistoryJson(entries: List<String>): String {
             val arr = org.json.JSONArray()
             entries.take(MAX_SEARCH_HISTORY).forEach { arr.put(it) }
+            return arr.toString()
+        }
+
+        internal fun parseQueueIdsJson(raw: String?): List<String> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return runCatching {
+                val arr = org.json.JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val id = arr.optString(i).trim()
+                        if (id.isNotEmpty()) {
+                            add(id)
+                        }
+                        if (size >= MAX_SAVED_QUEUE_IDS) break
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+
+        internal fun serializeQueueIdsJson(trackIds: List<String>): String {
+            val arr = org.json.JSONArray()
+            trackIds.filter { it.isNotBlank() }.take(MAX_SAVED_QUEUE_IDS).forEach { arr.put(it) }
             return arr.toString()
         }
     }

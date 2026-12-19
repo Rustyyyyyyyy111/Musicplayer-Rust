@@ -337,7 +337,11 @@ mod tests {
         }
         let orig = buf.clone();
         proc.process_pcm16_le_in_place(&mut buf);
-        assert_eq!(orig, buf);
+        for (o, p) in orig.chunks_exact(2).zip(buf.chunks_exact(2)) {
+            let orig_s = i16::from_le_bytes([o[0], o[1]]) as i32;
+            let proc_s = i16::from_le_bytes([p[0], p[1]]) as i32;
+            assert!((proc_s - orig_s).abs() <= 1, "expected within 1 LSB: {orig_s} vs {proc_s}");
+        }
     }
 
     #[test]

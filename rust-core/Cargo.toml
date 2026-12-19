@@ -2,26 +2,20 @@
 name = "musicplayer_core"
 version = "0.2.0"
 edition = "2021"
-description = "Rust-first audio engine, DSP, codecs, and library intelligence core for Music Player Android"
+description = "Lean Rust utility core (SHA-256 hashing, duplicate detection, Smart Mix scoring, Vietnamese track query, LRC parsing, header analysis, and optional biquad EQ DSP) for Music Player Android"
 license = "MIT"
-build = "build.rs"
 
 [lib]
 name = "musicplayer_core"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# Standard Android JNI bindings for DirectByteBuffer zero-copy DSP, audio engine & batched library calls
+# Standard Android JNI bindings for DirectByteBuffer zero-copy EQ DSP & batched library calls
 jni = "0.21"
 # Pure-Rust SHA-256 implementation for fast local audio file deduplication hashing
 sha2 = "0.10"
 # Unicode NFD normalization matching java.text.Normalizer.Form.NFD for Vietnamese text
 unicode-normalization = "0.1"
-# Pure-Rust container demuxer & codec decoder (MP3, FLAC, WAV, OGG/Vorbis, M4A/AAC)
-symphonia = { version = "0.5", default-features = false, features = ["wav", "mp3", "flac", "ogg", "vorbis", "aac", "isomp4", "pcm"] }
-
-[build-dependencies]
-cc = "1.2"
 
 [dev-dependencies]
 criterion = "0.5"
@@ -36,4 +30,3 @@ lto = "thin"
 codegen-units = 1
 panic = "unwind"
 strip = "symbols"
-

@@ -663,7 +663,7 @@ fun TelegramSourcePickerScreen(
                         border = appleFilterChipBorder(selected)
                     )
                 }
-                items(TelegramChatType.entries) { chatType ->
+                items(items = TelegramChatType.entries, key = { it.name }) { chatType ->
                     val selected = activeTypeFilter == chatType
                     FilterChip(
                         selected = selected,

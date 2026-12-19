@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Lyrics
@@ -134,10 +135,13 @@ import com.laughing.musicplayer.core.model.LyricLine
 import com.laughing.musicplayer.data.storage.AudioTagEditRequest
 import com.laughing.musicplayer.data.storage.AudioTagEditResult
 import com.laughing.musicplayer.ui.components.AddToPlaylistDialog
+import com.laughing.musicplayer.ui.components.AdvancedQueueSheet
+import com.laughing.musicplayer.ui.components.AlbumArtworkManagerSheet
 import com.laughing.musicplayer.ui.components.ArtworkImage
 import com.laughing.musicplayer.ui.components.AudioQualityBadge
 import com.laughing.musicplayer.ui.components.CastPickerSheet
 import com.laughing.musicplayer.ui.components.EditTagsSheet
+import com.laughing.musicplayer.ui.components.ImmersivePlayerOverlay
 import com.laughing.musicplayer.ui.components.NowPlayingMoreSheet
 import com.laughing.musicplayer.ui.components.SleepModeSheet
 import com.laughing.musicplayer.ui.components.SleepTimerAppleSheet
@@ -177,10 +181,12 @@ fun NowPlayingSheet(
     val trackTechnicalInfo by viewModel.trackTechnicalInfo.collectAsStateWithLifecycle()
     val isSavingTags by viewModel.isSavingTrackTags.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val layoutConfig by viewModel.layoutConfig.collectAsStateWithLifecycle()
     val rawTrack = playback.currentTrack ?: return
     val track = resolvedCurrentTrack?.takeIf { it.id == rawTrack.id } ?: rawTrack
 
     var showLyricsView by rememberSaveable { mutableStateOf(false) }
+    var showImmersiveMode by rememberSaveable { mutableStateOf(false) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
     var showMoreSheet by rememberSaveable { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
@@ -190,6 +196,7 @@ fun NowPlayingSheet(
     var showCastPickerSheet by remember { mutableStateOf(false) }
     var showLyricsSearchDialog by remember { mutableStateOf(false) }
     var showAddToPlaylistDialog by remember { mutableStateOf(false) }
+    var showArtworkManagerSheet by remember { mutableStateOf(false) }
     var pendingTagEditRetry by remember { mutableStateOf<Pair<Track, AudioTagEditRequest>?>(null) }
 
     val tagWritePermissionLauncher = rememberLauncherForActivityResult(
@@ -212,6 +219,7 @@ fun NowPlayingSheet(
         when {
             sleepCalmLockEnabled -> viewModel.postStatusMessage("Nhấn giữ nút Mở khóa 1.5 giây để tắt Chế độ ngủ dịu mắt")
             showAddToPlaylistDialog -> showAddToPlaylistDialog = false
+            showArtworkManagerSheet -> showArtworkManagerSheet = false
             showCastPickerSheet -> showCastPickerSheet = false
             showEditTagsSheet -> showEditTagsSheet = false
             showSleepModeSheet -> showSleepModeSheet = false
@@ -219,6 +227,7 @@ fun NowPlayingSheet(
             showSleepTimerSheet -> showSleepTimerSheet = false
             showMoreSheet -> showMoreSheet = false
             showQueueSheet -> showQueueSheet = false
+            showImmersiveMode -> showImmersiveMode = false
             else -> onDismiss()
         }
     }
@@ -316,17 +325,31 @@ fun NowPlayingSheet(
                         Text(text = spec, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.60f))
                     }
                     val timerOrSleepActive = playback.sleepTimerMode != SleepTimerMode.OFF || sleepCalmLockEnabled
-                    IconButton(
-                        onClick = { showMoreSheet = true },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("now_playing_more_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.MoreHoriz,
-                            contentDescription = "Tùy chọn khác",
-                            tint = if (timerOrSleepActive) colors.accent else Color.White
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { showImmersiveMode = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("now_playing_immersive_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Fullscreen,
+                                contentDescription = "Chế độ toàn màn hình",
+                                tint = Color.White
+                            )
+                        }
+                        IconButton(
+                            onClick = { showMoreSheet = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("now_playing_more_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreHoriz,
+                                contentDescription = "Tùy chọn khác",
+                                tint = if (timerOrSleepActive) colors.accent else Color.White
+                            )
+                        }
                     }
                 }
                 if (playback.sleepTimerMode != SleepTimerMode.OFF || castState.connectedDeviceName != null) {
@@ -378,10 +401,13 @@ fun NowPlayingSheet(
                                     }
                                 },
                                 label = "now_playing_artwork"
-                            ) { _ ->
+                            ) { animatedTrackId ->
+                                val renderedTrack = if (animatedTrackId == track.id) track else {
+                                    playback.queue.firstOrNull { it.id == animatedTrackId } ?: track
+                                }
                                 ArtworkImage(
-                                    artworkUri = track.artworkUri,
-                                    contentDescription = track.title,
+                                    artworkUri = renderedTrack.artworkUri,
+                                    contentDescription = renderedTrack.title,
                                     modifier = Modifier.fillMaxSize(),
                                     cornerRadius = 24.dp,
                                     decodeSizePx = 720
@@ -464,10 +490,13 @@ fun NowPlayingSheet(
                             },
                             modifier = Modifier.weight(1f),
                             label = "now_playing_meta"
-                        ) { _ ->
+                        ) { animatedTrackId ->
+                            val renderedTrack = if (animatedTrackId == track.id) track else {
+                                playback.queue.firstOrNull { it.id == animatedTrackId } ?: track
+                            }
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Text(
-                                    text = track.title,
+                                    text = renderedTrack.title,
                                     style = if (isCompactLandscape) {
                                         MaterialTheme.typography.titleLarge
                                     } else {
@@ -486,7 +515,9 @@ fun NowPlayingSheet(
                                 )
                             }
                         }
-                        if (track.source != MusicSource.OFFLINE) {
+                        if (track.source != MusicSource.OFFLINE &&
+                            layoutConfig.isNowPlayingActionVisible(com.laughing.musicplayer.core.model.NowPlayingAction.DOWNLOAD)
+                        ) {
                             NowPlayingDownloadActionButton(
                                 status = track.downloadStatus,
                                 progress = track.downloadProgress,
@@ -507,7 +538,6 @@ fun NowPlayingSheet(
                     NowPlayingSeekBar(
                         track = track,
                         fallbackDurationMs = playback.durationMs,
-                        seekSupported = playback.seekSupported,
                         progressFlow = viewModel.playbackProgress,
                         onSeekTo = { pos -> viewModel.seekTo(pos) }
                     )
@@ -596,50 +626,64 @@ fun NowPlayingSheet(
                         }
                     }
 
-                    // Bottom Utility Row: Lyrics, EQ, Cast, Queue
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceAround,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = { showLyricsView = !showLyricsView }, modifier = Modifier.size(48.dp)) {
-                            Icon(
-                                Icons.Filled.Lyrics,
-                                contentDescription = "Lời bài hát",
-                                tint = if (showLyricsView) colors.accent else Color.White.copy(alpha = 0.80f)
-                            )
-                        }
-                        IconButton(
-                            onClick = onOpenEqualizer,
-                            modifier = Modifier.size(48.dp).testTag("now_playing_eq_btn")
+                    // Bottom Utility Row: Lyrics, EQ, Cast, Queue (respecting layout customization)
+                    val showLyricsBtn = layoutConfig.isNowPlayingActionVisible(com.laughing.musicplayer.core.model.NowPlayingAction.LYRICS)
+                    val showEqBtn = layoutConfig.isNowPlayingActionVisible(com.laughing.musicplayer.core.model.NowPlayingAction.EQUALIZER)
+                    val showCastBtn = layoutConfig.isNowPlayingActionVisible(com.laughing.musicplayer.core.model.NowPlayingAction.CAST)
+                    val showQueueBtn = layoutConfig.isNowPlayingActionVisible(com.laughing.musicplayer.core.model.NowPlayingAction.QUEUE)
+                    if (showLyricsBtn || showEqBtn || showCastBtn || showQueueBtn) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceAround,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Filled.GraphicEq, contentDescription = "Equalizer", tint = Color.White.copy(alpha = 0.80f))
-                        }
-                        IconButton(
-                            onClick = {
-                                viewModel.refreshCastAndAudioOutputs()
-                                showCastPickerSheet = true
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("now_playing_cast_btn")
-                        ) {
-                            Icon(
-                                imageVector = if (castState.connectedDeviceName != null) {
-                                    Icons.Filled.CastConnected
-                                } else {
-                                    Icons.Filled.Cast
-                                },
-                                contentDescription = "Chromecast / Thiết bị",
-                                tint = if (castState.connectedDeviceName != null) {
-                                    colors.accent
-                                } else {
-                                    Color.White.copy(alpha = 0.80f)
+                            if (showLyricsBtn) {
+                                IconButton(onClick = { showLyricsView = !showLyricsView }, modifier = Modifier.size(48.dp)) {
+                                    Icon(
+                                        Icons.Filled.Lyrics,
+                                        contentDescription = "Lời bài hát",
+                                        tint = if (showLyricsView) colors.accent else Color.White.copy(alpha = 0.80f)
+                                    )
                                 }
-                            )
-                        }
-                        IconButton(onClick = { showQueueSheet = true }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Hàng đợi", tint = Color.White.copy(alpha = 0.80f))
+                            }
+                            if (showEqBtn) {
+                                IconButton(
+                                    onClick = onOpenEqualizer,
+                                    modifier = Modifier.size(48.dp).testTag("now_playing_eq_btn")
+                                ) {
+                                    Icon(Icons.Filled.GraphicEq, contentDescription = "Equalizer", tint = Color.White.copy(alpha = 0.80f))
+                                }
+                            }
+                            if (showCastBtn) {
+                                IconButton(
+                                    onClick = {
+                                        viewModel.refreshCastAndAudioOutputs()
+                                        showCastPickerSheet = true
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("now_playing_cast_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = if (castState.connectedDeviceName != null) {
+                                            Icons.Filled.CastConnected
+                                        } else {
+                                            Icons.Filled.Cast
+                                        },
+                                        contentDescription = "Chromecast / Thiết bị",
+                                        tint = if (castState.connectedDeviceName != null) {
+                                            colors.accent
+                                        } else {
+                                            Color.White.copy(alpha = 0.80f)
+                                        }
+                                    )
+                                }
+                            }
+                            if (showQueueBtn) {
+                                IconButton(onClick = { showQueueSheet = true }, modifier = Modifier.size(48.dp)) {
+                                    Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Hàng đợi", tint = Color.White.copy(alpha = 0.80f))
+                                }
+                            }
                         }
                     }
                 }
@@ -692,6 +736,38 @@ fun NowPlayingSheet(
             }
         }
 
+        // Optional Immersive Full-Screen Player Overlay
+        if (showImmersiveMode) {
+            val queueUndoBanner by viewModel.queueUndoBanner.collectAsStateWithLifecycle()
+            ImmersivePlayerOverlay(
+                track = track,
+                playback = playback,
+                progressFlow = viewModel.playbackProgress,
+                liquidArtwork = liquidArtwork,
+                lyricsState = lyricsState,
+                playlists = playlists,
+                queueUndoBannerMessage = queueUndoBanner?.first,
+                compactQueueDensity = layoutConfig.isCompactDensity,
+                onDismiss = { showImmersiveMode = false },
+                onTogglePlayPause = { viewModel.togglePlayPause() },
+                onSkipPrevious = { viewModel.skipPrevious() },
+                onSkipNext = { viewModel.skipNext() },
+                onSeekTo = { pos -> viewModel.seekTo(pos) },
+                onToggleFavorite = { viewModel.toggleFavorite(track) },
+                onSelectQueueTrack = { item -> viewModel.selectTrackInCurrentQueue(item) },
+                onMoveQueueItem = { fromIdx, toIdx -> viewModel.moveQueueItem(fromIdx, toIdx) },
+                onRemoveQueueIndices = { indices -> viewModel.removeQueueItemsWithUndo(indices) },
+                onClearUpcomingQueue = { viewModel.clearUpcomingQueueWithUndo() },
+                onUndoQueueChange = { viewModel.undoLastQueueChange() },
+                onDismissQueueUndo = { viewModel.dismissQueueUndoBanner() },
+                onBatchFavorite = { tracks, fav -> viewModel.setFavoritesBatch(tracks, fav) },
+                onBatchAddToPlaylist = { playlistId, tracks -> viewModel.addTracksToPlaylist(playlistId, tracks) },
+                onCreatePlaylistAndAdd = { name, first, remaining ->
+                    viewModel.createPlaylistAndAddTracks(name, listOf(first) + remaining)
+                }
+            )
+        }
+
         // Sleep Mode Dim & Hold-to-Unlock Accidental-Touch Shield
         if (sleepCalmLockEnabled) {
             SleepCalmLockOverlay(
@@ -706,13 +782,41 @@ fun NowPlayingSheet(
     }
 
     if (showQueueSheet) {
-        NowPlayingQueueSheet(
+        val queueUndoBanner by viewModel.queueUndoBanner.collectAsStateWithLifecycle()
+        AdvancedQueueSheet(
             queue = playback.queue,
             currentIndex = playback.currentIndex,
+            playlists = playlists,
+            undoBannerMessage = queueUndoBanner?.first,
+            compactDensity = layoutConfig.isCompactDensity,
             onDismiss = { showQueueSheet = false },
             onSelectTrack = { item ->
                 viewModel.selectTrackInCurrentQueue(item)
                 showQueueSheet = false
+            },
+            onMoveItem = { fromIdx, toIdx ->
+                viewModel.moveQueueItem(fromIdx, toIdx)
+            },
+            onRemoveIndices = { indices ->
+                viewModel.removeQueueItemsWithUndo(indices)
+            },
+            onClearUpcoming = {
+                viewModel.clearUpcomingQueueWithUndo()
+            },
+            onUndo = {
+                viewModel.undoLastQueueChange()
+            },
+            onDismissUndo = {
+                viewModel.dismissQueueUndoBanner()
+            },
+            onBatchFavorite = { tracks, fav ->
+                viewModel.setFavoritesBatch(tracks, fav)
+            },
+            onBatchAddToPlaylist = { playlistId, tracks ->
+                viewModel.addTracksToPlaylist(playlistId, tracks)
+            },
+            onCreatePlaylistAndAdd = { name, first, remaining ->
+                viewModel.createPlaylistAndAddTracks(name, listOf(first) + remaining)
             }
         )
     }
@@ -745,7 +849,36 @@ fun NowPlayingSheet(
             onAddToPlaylist = {
                 showMoreSheet = false
                 showAddToPlaylistDialog = true
+            },
+            onOpenArtworkManager = {
+                showMoreSheet = false
+                viewModel.resetArtworkSearchState()
+                showArtworkManagerSheet = true
             }
+        )
+    }
+
+    if (showArtworkManagerSheet) {
+        val artSearchState by viewModel.artworkSearchState.collectAsStateWithLifecycle()
+        val artLocalCandidates by viewModel.artworkLocalCandidates.collectAsStateWithLifecycle()
+        val isApplyingArt by viewModel.isApplyingArtwork.collectAsStateWithLifecycle()
+        AlbumArtworkManagerSheet(
+            track = track,
+            searchState = artSearchState,
+            localCandidates = artLocalCandidates,
+            isApplying = isApplyingArt,
+            onDismiss = { showArtworkManagerSheet = false },
+            onLoadLocalCandidates = { viewModel.loadArtworkLocalCandidates(it) },
+            onSearchOnline = { query, artist, album -> viewModel.searchOnlineArtwork(query, artist, album) },
+            onApplyCandidate = { t, cand, toAlbum, embed, cb ->
+                viewModel.applyArtworkCandidate(t, cand, toAlbum, embed, cb)
+            },
+            onApplyLocalUri = { t, uri, toAlbum, embed, cb ->
+                viewModel.applyLocalArtworkUri(t, uri, toAlbum, embed, cb)
+            },
+            onRestoreOriginal = { t, cb -> viewModel.restoreOriginalArtwork(t, cb) },
+            onRemoveArtwork = { t, toAlbum, cb -> viewModel.removeTrackArtwork(t, toAlbum, cb) },
+            onRefreshCache = { viewModel.refreshArtworkCache(it) }
         )
     }
 
@@ -996,43 +1129,28 @@ private fun NowPlayingLyricsBody(
 private fun NowPlayingSeekBar(
     track: Track,
     fallbackDurationMs: Long,
-    seekSupported: Boolean,
     progressFlow: StateFlow<PlaybackProgress>,
     onSeekTo: (Long) -> Unit
 ) {
     val progress by progressFlow.collectAsStateWithLifecycle()
     val dur = (progress.durationMs.takeIf { it > 0L } ?: fallbackDurationMs).coerceAtLeast(1L)
-    var draggingPos by remember(track.id, seekSupported) { mutableStateOf<Float?>(null) }
+    var draggingPos by remember(track.id) { mutableStateOf<Float?>(null) }
     val sliderVal = draggingPos ?: (progress.positionMs.toFloat() / dur).coerceIn(0f, 1f)
 
     Column {
         Slider(
             value = sliderVal,
-            enabled = seekSupported,
-            onValueChange = { if (seekSupported) draggingPos = it },
+            onValueChange = { draggingPos = it },
             onValueChangeFinished = {
-                if (seekSupported) {
-                    draggingPos?.let { onSeekTo((it * dur).toLong()) }
-                }
+                draggingPos?.let { onSeekTo((it * dur).toLong()) }
                 draggingPos = null
             },
             colors = SliderDefaults.colors(
                 thumbColor = Color.White,
                 activeTrackColor = Color.White,
-                inactiveTrackColor = Color.White.copy(alpha = 0.28f),
-                disabledThumbColor = Color.White.copy(alpha = 0.36f),
-                disabledActiveTrackColor = Color.White.copy(alpha = 0.36f),
-                disabledInactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                inactiveTrackColor = Color.White.copy(alpha = 0.28f)
             )
         )
-        if (!seekSupported) {
-            Text(
-                text = "Luồng này không hỗ trợ tua",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.62f),
-                modifier = Modifier.padding(bottom = 2.dp)
-            )
-        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,

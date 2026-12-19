@@ -5,16 +5,12 @@ import androidx.test.core.app.ApplicationProvider
 import com.laughing.musicplayer.core.model.AudioFormat
 import com.laughing.musicplayer.core.model.GenreType
 import com.laughing.musicplayer.core.model.MusicSource
-import com.laughing.musicplayer.core.model.PlaybackEngineMode
 import com.laughing.musicplayer.core.model.Track
-import com.laughing.musicplayer.core.util.SecureCredentialStore
 import com.laughing.musicplayer.core.util.VietnameseTextNormalizer
-import com.laughing.musicplayer.data.local.SettingsDataStore
 import com.laughing.musicplayer.data.local.toEntity
 import com.laughing.musicplayer.nativebridge.RustCoreBridge
 import com.laughing.musicplayer.ui.viewmodel.MusicPlayerViewModel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -67,22 +63,7 @@ class RustEngineToggleAndOffloadRobolectricTest {
     }
 
     @Test
-    fun settingsDataStoreDefaultsToExoPlayerAndPersistsRustEngineToggle(): Unit = runBlocking {
-        val store = SettingsDataStore(app, SecureCredentialStore(app))
-        assertEquals(PlaybackEngineMode.EXOPLAYER, store.preferencesFlow.first().playbackEngineMode)
-
-        store.setPlaybackEngineMode(PlaybackEngineMode.RUST_ENGINE)
-        assertEquals(PlaybackEngineMode.RUST_ENGINE, store.preferencesFlow.first().playbackEngineMode)
-
-        val reloaded = SettingsDataStore(app, SecureCredentialStore(app))
-        assertEquals(PlaybackEngineMode.RUST_ENGINE, reloaded.preferencesFlow.first().playbackEngineMode)
-
-        reloaded.setPlaybackEngineMode(PlaybackEngineMode.EXOPLAYER)
-        assertEquals(PlaybackEngineMode.EXOPLAYER, store.preferencesFlow.first().playbackEngineMode)
-    }
-
-    @Test
-    fun viewModelToggleBridgeStatusAndOffloadedLibraryFilteringWorkInFallback(): Unit = runBlocking {
+    fun viewModelBridgeStatusAndOffloadedLibraryFilteringWorkInFallback(): Unit = runBlocking {
         val tracks = listOf(
             Track(
                 id = "vm_tg_1",
@@ -141,21 +122,6 @@ class RustEngineToggleAndOffloadRobolectricTest {
             }
             assertEquals(listOf("vm_off_1"), vm.librarySourceTracks.value.map { it.id })
             assertEquals(listOf("vm_tg_1"), vm.libraryLocalFilteredTracks.value.map { it.id })
-
-            // Engine mode preference toggle via ViewModel
-            vm.setPlaybackEngineMode(PlaybackEngineMode.RUST_ENGINE)
-            repeat(20) {
-                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-                if (app.container.settingsDataStore.preferencesFlow.first().playbackEngineMode ==
-                    PlaybackEngineMode.RUST_ENGINE
-                ) return@repeat
-                delay(25)
-            }
-            assertEquals(
-                PlaybackEngineMode.RUST_ENGINE,
-                app.container.settingsDataStore.preferencesFlow.first().playbackEngineMode
-            )
-            vm.setPlaybackEngineMode(PlaybackEngineMode.EXOPLAYER)
         } finally {
             srcJob.cancel()
             localJob.cancel()

@@ -57,3 +57,11 @@ On an `arm64-v8a` device running the debug build built with `-PrequireRustNative
    `Rust Core native engine initialized (Rust Native (v1))`
 2. Profile audio thread CPU & frame timing via Android Studio Profiler (`Simpleperf` CPU trace) during dual-player crossfade (`playerA` + `playerB` active simultaneously with `BASS_BOOST` EQ).
 3. Compare Smart Mix refresh latency and heap allocations in `AiSmartMixEngine` against `RustCoreBridge.setForceFallbackForTest(true)` in debug builds.
+
+---
+
+## 3. Unverified Physical-Device Metrics Status
+
+> **Status: NOT VERIFIED ON PHYSICAL DEVICE / IN THIS CONTAINER**
+- Cold/warm startup latency, Compose scroll frame times/jank, heap/PSS RAM usage on 2–4 GB RAM devices, and screen-off battery drain have **not** been measured on physical Android hardware.
+- Native `arm64-v8a` `libmusicplayer_core.so` compilation and `cargo test` are **not** run in this container (`rustc`, `cargo`, `cargo-ndk`, and Android NDK are absent) and are executed by `.github/workflows/build-apk.yml`.

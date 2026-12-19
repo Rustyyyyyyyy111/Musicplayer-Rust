@@ -123,6 +123,13 @@ class MaintenanceScopeRobolectricTest {
         composeRule.onNodeWithContentDescription("Hàng đợi").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Hàng đợi phát").assertIsDisplayed()
+        composeRule.onNodeWithText("Đang phát").assertIsDisplayed()
+        val activeIdx = vm.playbackState.value.currentIndex.coerceAtLeast(0)
+        composeRule.onNodeWithTag("queue_item_row_$activeIdx").assertIsDisplayed()
+        if (activeIdx > 0) {
+            composeRule.onNodeWithText("Đã phát ($activeIdx)").assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+        }
         composeRule.onNodeWithTag("queue_item_row_0").assertIsDisplayed()
     }
 

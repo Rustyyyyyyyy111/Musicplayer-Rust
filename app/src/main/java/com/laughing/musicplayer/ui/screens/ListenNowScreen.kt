@@ -80,6 +80,7 @@ fun ListenNowScreen(viewModel: MusicPlayerViewModel) {
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val aiMix by viewModel.aiSmartPlaylistState.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val layoutConfig by viewModel.layoutConfig.collectAsStateWithLifecycle()
     var showFullMixSheet by remember { mutableStateOf(false) }
     var addToPlaylistTarget by remember { mutableStateOf<Track?>(null) }
 
@@ -136,17 +137,33 @@ fun ListenNowScreen(viewModel: MusicPlayerViewModel) {
                             .weight(0.52f)
                             .fillMaxHeight()
                             .verticalScroll(rememberScrollState())
-                            .padding(top = 4.dp, bottom = bottomClearance)
+                            .padding(top = 4.dp, bottom = bottomClearance),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        AiSmartPlaylistHeroCard(
-                            state = aiMix,
-                            currentTrackId = playback.currentTrack?.id,
-                            onPlayAll = { viewModel.playAiSmartPlaylist(0) },
-                            onRefresh = { viewModel.refreshAiSmartPlaylist(forceRefresh = true) },
-                            onPlayPreviewTrack = { idx -> viewModel.playAiSmartPlaylist(idx) },
-                            onViewAll = { showFullMixSheet = true },
-                            compactLandscape = true
-                        )
+                        layoutConfig.visibleHomeSections.forEach { section ->
+                            when (section) {
+                                com.laughing.musicplayer.core.model.HomeSection.AI_SMART_MIX -> {
+                                    AiSmartPlaylistHeroCard(
+                                        state = aiMix,
+                                        currentTrackId = playback.currentTrack?.id,
+                                        onPlayAll = { viewModel.playAiSmartPlaylist(0) },
+                                        onRefresh = { viewModel.refreshAiSmartPlaylist(forceRefresh = true) },
+                                        onPlayPreviewTrack = { idx -> viewModel.playAiSmartPlaylist(idx) },
+                                        onViewAll = { showFullMixSheet = true },
+                                        compactLandscape = true
+                                    )
+                                }
+                                com.laughing.musicplayer.core.model.HomeSection.QUICK_PLAYLISTS -> {
+                                    if (playlists.isNotEmpty()) {
+                                        QuickPlaylistsHomeSection(
+                                            playlists = playlists,
+                                            onPlayPlaylist = { pl -> viewModel.playPlaylist(pl.id) }
+                                        )
+                                    }
+                                }
+                                com.laughing.musicplayer.core.model.HomeSection.RECENTLY_PLAYED -> Unit
+                            }
+                        }
                     }
 
                     LazyColumn(
@@ -156,7 +173,8 @@ fun ListenNowScreen(viewModel: MusicPlayerViewModel) {
                         contentPadding = PaddingValues(top = 4.dp, bottom = bottomClearance),
                         verticalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
-                        if (showcaseTracks.isNotEmpty()) {
+                        val showRecent = com.laughing.musicplayer.core.model.HomeSection.RECENTLY_PLAYED in layoutConfig.visibleHomeSections
+                        if (showRecent && showcaseTracks.isNotEmpty()) {
                             item(key = "showcase_header") {
                                 Row(
                                     modifier = Modifier
@@ -193,11 +211,11 @@ fun ListenNowScreen(viewModel: MusicPlayerViewModel) {
                                     onAddToQueue = { viewModel.addToQueueNext(track) },
                                     onDeleteLocal = { viewModel.deleteLocalTrackOnly(track) },
                                     onAddToPlaylist = { addToPlaylistTarget = track },
-                                    compact = isCompactHeight,
+                                    compact = isCompactHeight || layoutConfig.isCompactDensity,
                                     modifier = Modifier.animateItem()
                                 )
                             }
-                        } else if (aiMix.tracks.isEmpty() && !aiMix.isGenerating) {
+                        } else if (aiMix.tracks.isEmpty() && !aiMix.isGenerating && showcaseTracks.isEmpty()) {
                             item(key = "listen_now_empty") {
                                 ListenNowEmptyCard()
                             }
@@ -230,64 +248,93 @@ fun ListenNowScreen(viewModel: MusicPlayerViewModel) {
                     }
                 }
 
-                // Featured AI Smart Playlist Hero Card (5 preview tracks + Full Mix Sheet)
-                item(key = "ai_smart_playlist_hero") {
-                    AiSmartPlaylistHeroCard(
-                        state = aiMix,
-                        currentTrackId = playback.currentTrack?.id,
-                        onPlayAll = { viewModel.playAiSmartPlaylist(0) },
-                        onRefresh = { viewModel.refreshAiSmartPlaylist(forceRefresh = true) },
-                        onPlayPreviewTrack = { idx -> viewModel.playAiSmartPlaylist(idx) },
-                        onViewAll = { showFullMixSheet = true },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                    )
-                }
-
-                // Recently Played / Library Discovery
-                if (showcaseTracks.isNotEmpty()) {
-                    item(key = "showcase_header") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (recentTracks.isNotEmpty()) "Nghe gần đây" else "Khám phá thư viện",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                text = "Phát tất cả",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = actionLinkColor,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { viewModel.playTrack(showcaseTracks.first(), showcaseTracks) }
-                                    .padding(6.dp)
-                            )
+                val sections = layoutConfig.visibleHomeSections
+                if (sections.isEmpty()) {
+                    item(key = "listen_now_all_hidden") {
+                        Text(
+                            text = "Các mục Trang chủ đang được ẩn. Vào Cài đặt → Tùy chỉnh bố cục để bật lại.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textSecondary,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)
+                        )
+                    }
+                } else {
+                    sections.forEach { section ->
+                        when (section) {
+                            com.laughing.musicplayer.core.model.HomeSection.AI_SMART_MIX -> {
+                                item(key = "ai_smart_playlist_hero") {
+                                    AiSmartPlaylistHeroCard(
+                                        state = aiMix,
+                                        currentTrackId = playback.currentTrack?.id,
+                                        onPlayAll = { viewModel.playAiSmartPlaylist(0) },
+                                        onRefresh = { viewModel.refreshAiSmartPlaylist(forceRefresh = true) },
+                                        onPlayPreviewTrack = { idx -> viewModel.playAiSmartPlaylist(idx) },
+                                        onViewAll = { showFullMixSheet = true },
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                    )
+                                }
+                            }
+                            com.laughing.musicplayer.core.model.HomeSection.QUICK_PLAYLISTS -> {
+                                if (playlists.isNotEmpty()) {
+                                    item(key = "quick_playlists_section") {
+                                        QuickPlaylistsHomeSection(
+                                            playlists = playlists,
+                                            onPlayPlaylist = { pl -> viewModel.playPlaylist(pl.id) },
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            com.laughing.musicplayer.core.model.HomeSection.RECENTLY_PLAYED -> {
+                                if (showcaseTracks.isNotEmpty()) {
+                                    item(key = "showcase_header") {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = if (recentTracks.isNotEmpty()) "Nghe gần đây" else "Khám phá thư viện",
+                                                style = MaterialTheme.typography.headlineMedium,
+                                                color = colors.textPrimary
+                                            )
+                                            Text(
+                                                text = "Phát tất cả",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = actionLinkColor,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable { viewModel.playTrack(showcaseTracks.first(), showcaseTracks) }
+                                                    .padding(6.dp)
+                                            )
+                                        }
+                                    }
+                                    items(showcaseTracks.take(12), key = { "recent_${it.id}" }, contentType = { "track_row" }) { track ->
+                                        TrackRowItem(
+                                            track = track,
+                                            isCurrent = playback.currentTrack?.id == track.id,
+                                            onPlay = { viewModel.playTrack(track, showcaseTracks) },
+                                            onToggleFavorite = { viewModel.toggleFavorite(track) },
+                                            onDownload = { viewModel.downloadTrack(track) },
+                                            onAddToQueue = { viewModel.addToQueueNext(track) },
+                                            onDeleteLocal = { viewModel.deleteLocalTrackOnly(track) },
+                                            onAddToPlaylist = { addToPlaylistTarget = track },
+                                            compact = layoutConfig.isCompactDensity,
+                                            modifier = Modifier.animateItem()
+                                        )
+                                    }
+                                } else if (aiMix.tracks.isEmpty() && !aiMix.isGenerating) {
+                                    item(key = "listen_now_empty") {
+                                        ListenNowEmptyCard(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    }
-                    items(showcaseTracks.take(12), key = { "recent_${it.id}" }, contentType = { "track_row" }) { track ->
-                        TrackRowItem(
-                            track = track,
-                            isCurrent = playback.currentTrack?.id == track.id,
-                            onPlay = { viewModel.playTrack(track, showcaseTracks) },
-                            onToggleFavorite = { viewModel.toggleFavorite(track) },
-                            onDownload = { viewModel.downloadTrack(track) },
-                            onAddToQueue = { viewModel.addToQueueNext(track) },
-                            onDeleteLocal = { viewModel.deleteLocalTrackOnly(track) },
-                            onAddToPlaylist = { addToPlaylistTarget = track },
-                            modifier = Modifier.animateItem()
-                        )
-                    }
-                } else if (aiMix.tracks.isEmpty() && !aiMix.isGenerating) {
-                    item(key = "listen_now_empty") {
-                        ListenNowEmptyCard(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                        )
                     }
                 }
             }
@@ -760,3 +807,70 @@ private fun AiSmartPlaylistHeroCard(
         }
     }
 }
+
+@Composable
+private fun QuickPlaylistsHomeSection(
+    playlists: List<com.laughing.musicplayer.core.model.PlaylistItem>,
+    onPlayPlaylist: (com.laughing.musicplayer.core.model.PlaylistItem) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalMusicPlayerColors.current
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "Playlist nhanh",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = colors.textPrimary
+        )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.testTag("home_quick_playlists_row")
+        ) {
+            items(
+                items = playlists.take(10),
+                key = { "qpl_${it.id}" },
+                contentType = { "quick_playlist_card" }
+            ) { pl ->
+                AppleCard(
+                    cornerRadius = 16.dp,
+                    modifier = Modifier
+                        .width(156.dp)
+                        .clickable { onPlayPlaylist(pl) }
+                        .testTag("home_quick_playlist_${pl.id}")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ArtworkImage(
+                            artworkUri = pl.artworkUri,
+                            contentDescription = pl.name,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(86.dp),
+                            cornerRadius = 12.dp
+                        )
+                        Text(
+                            text = pl.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${pl.trackCount} bài hát",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textSecondary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

@@ -1,6 +1,8 @@
 package com.laughing.musicplayer.ui.theme
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -241,10 +243,44 @@ fun MusicPlayerTheme(
 object ArtworkEffectsCache {
     private const val MAX_CACHE_ENTRIES = 24
     private const val TARGET_BLUR_MAX_PX = 128
+    private const val TARGET_BLUR_MAX_PX_LOW_RAM = 80
     private const val BLUR_RADIUS = 16
     private const val MAX_REMOTE_IMAGE_BYTES = 2 * 1024 * 1024
 
     private val cache = LruCache<String, CachedArtworkVisuals>(MAX_CACHE_ENTRIES)
+
+    private fun resolveTargetBlurMaxPx(context: Context): Int {
+        val am = runCatching {
+            context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        }.getOrNull()
+        return if (am?.isLowRamDevice == true) TARGET_BLUR_MAX_PX_LOW_RAM else TARGET_BLUR_MAX_PX
+    }
+
+    @Suppress("DEPRECATION")
+    fun trimMemory(level: Int) {
+        synchronized(cache) {
+            when {
+                level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+                    level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
+                    cache.evictAll()
+                }
+                level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+                    level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
+                    cache.trimToSize(4)
+                }
+            }
+        }
+    }
+
+    fun invalidate(uriString: String? = null) {
+        synchronized(cache) {
+            if (uriString.isNullOrBlank()) {
+                cache.evictAll()
+            } else {
+                cache.remove(uriString)
+            }
+        }
+    }
 
     suspend fun getOrCompute(
         context: Context,
@@ -254,8 +290,9 @@ object ArtworkEffectsCache {
         if (uriString.isNullOrBlank()) return CachedArtworkVisuals()
         synchronized(cache) { cache.get(uriString) }?.let { return it }
 
+        val targetMaxPx = resolveTargetBlurMaxPx(context)
         val decoded = withContext(Dispatchers.IO) {
-            decodeBoundedBitmap(context, uriString, httpClient, TARGET_BLUR_MAX_PX)
+            decodeBoundedBitmap(context, uriString, httpClient, targetMaxPx)
         } ?: return CachedArtworkVisuals()
 
         val visuals = withContext(Dispatchers.Default) {

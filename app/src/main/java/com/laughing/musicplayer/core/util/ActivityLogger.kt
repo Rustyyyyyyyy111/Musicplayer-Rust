@@ -7,7 +7,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -24,6 +27,10 @@ class ActivityLogger(private val dao: ActivityLogDao) {
     private val scope = CoroutineScope(SupervisorJob() + logDispatcher)
     private val insertCount = AtomicInteger(0)
     private val logMutex = Mutex()
+    private val logChannel = Channel<ActivityLogEntity>(
+        capacity = 256,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
 
     private val sensitivePatterns = listOf(
         Regex("(?i)(api_hash|password|otp|code|token|secret|session|cookie|set-cookie|authorization|proxy_pass)\\s*[:=]\\s*\\S+"),
@@ -32,29 +39,35 @@ class ActivityLogger(private val dao: ActivityLogDao) {
         Regex("\\+?\\d{9,15}")
     )
 
-    val recentLogs: Flow<List<ActivityLogItem>> = dao.observeRecentLogs().map { list ->
-        list.map { it.toDomain() }
-    }
-
-    fun log(category: String, level: String = "INFO", message: String) {
-        val sanitized = sanitize(message)
+    init {
         scope.launch {
-            logMutex.withLock {
-                runCatching {
-                    dao.insertLog(
-                        ActivityLogEntity(
-                            timestampMs = System.currentTimeMillis(),
-                            category = category,
-                            level = level,
-                            message = sanitized
-                        )
-                    )
-                    if (insertCount.incrementAndGet() % 20 == 0) {
-                        dao.trimToRingBufferLimit()
+            for (entity in logChannel) {
+                logMutex.withLock {
+                    runCatching {
+                        dao.insertLog(entity)
+                        if (insertCount.incrementAndGet() % 50 == 0) {
+                            dao.trimToRingBufferLimit()
+                        }
                     }
                 }
             }
         }
+    }
+
+    val recentLogs: Flow<List<ActivityLogItem>> = dao.observeRecentLogs()
+        .map { list -> list.map { it.toDomain() } }
+        .flowOn(Dispatchers.Default)
+
+    fun log(category: String, level: String = "INFO", message: String) {
+        val sanitized = sanitize(message)
+        logChannel.trySend(
+            ActivityLogEntity(
+                timestampMs = System.currentTimeMillis(),
+                category = category,
+                level = level,
+                message = sanitized
+            )
+        )
     }
 
     suspend fun exportFormattedLogs(): String {

@@ -171,7 +171,7 @@ fun EqualizerScreen(
                     color = colors.textPrimary
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(EqPreset.entries) { preset ->
+                    items(items = EqPreset.entries, key = { it.name }) { preset ->
                         val selected = eq.preset == preset
                         FilterChip(
                             selected = selected,

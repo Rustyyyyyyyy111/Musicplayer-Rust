@@ -1,7 +1,7 @@
 # Music Player (Android)
 
 > **Personal Offline-First & Cloud-Backed Android Music Player**  
-> Built with Kotlin + Rust (`arm64-v8a`), Jetpack Compose (Material 3), Media3 / ExoPlayer, AAudio/OpenSL ES + Symphonia (`MediaCodec` fallback), Room, TDLib, and NewPipeExtractor — featuring a Vietnamese-localized (`vi-VN`) Apple Music & Liquid Glass interface.
+> Built with Kotlin + Lean Rust Utility Core (`arm64-v8a`), Jetpack Compose (Material 3), Media3 / ExoPlayer (dual-player crossfade), Room (schema v6), TDLib, and NewPipeExtractor — featuring a Vietnamese-localized (`vi-VN`) Apple Music & Liquid Glass interface.
 
 ---
 
@@ -15,7 +15,7 @@
 
 ### Verified Core Capabilities vs. Platform / Optional Behavior
 
-- **Verified Core Features**: Coexisting playback engines (`PlaybackEngineMode`: `EXOPLAYER` default / `RUST_ENGINE` toggle in Settings), 10-band Biquad Equalizer (isolated `eqProcessorA`/`eqProcessorB` across crossfade slots + `tanh` soft-clipping limiter), ReplayGain & BPM extraction (with Rust header parsing fallback), `Application`-scoped dual-player crossfade engine with OkHttp proxy streaming, synced `.lrc` & LRCLIB lyrics with Hangul/Hiragana romanization (with Rust LRC parser fallback), offloaded Vietnamese library query filtering, local on-device AI Smart Mix (`AiSmartMixEngine`), full User Playlist CRUD + M3U import/export, smart playlists, duplicate detector, LRU stream cache manager, async activity logger, startup/hot-path Baseline Profile (`androidx.profileinstaller:1.4.1`), 3 themes (`Light`, `Dark OLED`, `Liquid Glass`), adaptive `NavigationBar` / `NavigationRail`, and Car Mode UI.
+- **Verified Core Features**: Media3/ExoPlayer **sole playback engine** with dual-player crossfade (`OFF`/`2s`/`4s`/`6s`), **Advanced Queue Management** (drag reorder, swipe-to-dismiss with Undo, multi-select batch actions, clear upcoming, collapsible history, DataStore queue ID persistence), **Immersive Full-Screen Player** (header toggle inside Now Playing, vinyl mode, auto-hiding controls, swipe-down dismiss, Artwork/Lyrics/Queue pager), **Customizable Home & Layout** (`AppLayoutConfig` in DataStore with live preview & reset), **Album Artwork Manager** (MusicBrainz + Cover Art Archive search, local/embedded discovery, zero-permission `PickVisualMedia`, app cache default + explicit-confirmation MP3/FLAC/M4A tag embed), 10-band Biquad Equalizer (isolated `eqProcessorA`/`eqProcessorB` across crossfade slots + `tanh` soft-clipping limiter), ReplayGain & BPM extraction (with lean Rust header parsing fallback), synced `.lrc` & LRCLIB lyrics with Hangul/Hiragana romanization, offloaded Vietnamese library query filtering, local on-device AI Smart Mix (`AiSmartMixEngine`), full User Playlist CRUD + M3U import/export, smart playlists, duplicate detector, LRU stream cache manager, async activity logger, startup/hot-path Baseline Profile (`androidx.profileinstaller:1.4.1`), 3 themes (`Light`, `Dark OLED`, `Liquid Glass`), adaptive `NavigationBar` / `NavigationRail`, and Car Mode UI.
 - **Platform-Specific / Optional Integrations**:
   - **Telegram TDLib (`arm64-v8a` only)**: Native `libtdjni.so` is filtered to `arm64-v8a` in `app/build.gradle.kts`; non-ARM64 emulators/devices do not load TDLib. `TelegramRateLimiter` is wired into TDLib components for per-account flood-wait cooldowns and circuit-breaking.
   - **Chromecast (`CastPlaybackCoordinator`)**: Uses Media3 `CastPlayer` + `MediaRouter` dynamically when Google Play Services Cast framework is available; falls back to enumerating local audio output routes and launching Android's system output switcher / Bluetooth settings.
@@ -66,7 +66,11 @@
   - Dedicated `eqProcessorA` and `eqProcessorB` filter instances (`31 Hz – 16 kHz` peaking EQ bands, `-12..+12 dB` preamp, 9 presets, Auto-EQ by 13 genres, `ENCODING_PCM_16BIT` processing, `tanh` soft-clipping limiter) preventing filter state corruption during overlapping crossfades.
   - ReplayGain/EBU R128 loudness normalization (`ID3v2` `TXXX`/`TBPM` & FLAC `VORBIS_COMMENT`).
 - **Lyrics (`LyricsEngine`)**: Reads sidecar/app-managed `.lrc` files, searches [LRCLIB](https://lrclib.net), adjusts lyric offset (`±0.5s`), displays active synced lines on lock-screen media notifications, and romanizes Hangul/Hiragana.
-- **Now Playing `•••` Overflow Controls**:
+- **Now Playing `•••` Overflow Controls & New Suite Features**:
+  - **Advanced Queue Management (`AdvancedQueueSheet`)**: Drag-and-drop reorder with TalkBack move up/down actions, swipe-to-dismiss with inline Undo banner, multi-select batch Favorite / Add to Playlist / Remove, Clear Upcoming, collapsible history, and crossfade-safe mutations backed by compact DataStore track ID persistence (`MAX_SAVED_QUEUE_IDS = 200`, zero Room schema changes).
+  - **Immersive Full-Screen Player (`ImmersivePlayerOverlay`)**: Optional toggle button inside the `NowPlayingSheet` header; reuses pre-blurred `ArtworkEffectsCache` backdrop, gates vinyl rotation on playback/lifecycle/Reduced Motion, auto-hides chrome while playing, supports vertical swipe-down dismiss and portrait/landscape split layout, and provides a 3-pane `HorizontalPager` (*Bìa nhạc* / tap-to-seek *Lời nhạc* / embedded dark-backdrop *Hàng đợi*).
+  - **Customizable Home & Layout (`LayoutCustomizationScreen`, `AppLayoutConfig`)**: Reorder/toggle Home sections, Library categories (`ALL_SONGS` locked), bottom nav tabs (`Listen Now`, `Library`, and `Settings` mandatory), optional Now Playing buttons, compact/comfortable density, list/grid style, live preview card, and one-tap reset in DataStore.
+  - **Album Artwork Manager (`AlbumArtworkManager`, `AlbumArtworkManagerSheet`)**: Rate-limited MusicBrainz WS/2 + Cover Art Archive search (proxy-aware OkHttp, `1100ms` spacing, LRU cache), local/embedded candidate discovery, zero-permission `ActivityResultContracts.PickVisualMedia` picker, app cover cache storage by default, optional explicit-confirmation MP3/FLAC/M4A tag embedding (`SafeArtworkEmbedder` temp-file atomic swap), cache invalidation, restore, and remove.
   - **Sleep Timer**: Presets (`15m`, `30m`, `45m`, `1h`, `End of track`), custom minutes or track count, and optional 30-second quadratic fade-out.
   - **Sleep Mode Calm Lock**: Dims Now Playing with a 1.5s hold-to-unlock overlay to prevent accidental touches.
   - **Technical Track Info (`TrackMetadataInspector`)**: Codec, bitrate, sample rate, channel count, file size, and path.
@@ -113,7 +117,7 @@ All versions below are verified against `gradle/libs.versions.toml` and `app/bui
 | **YouTube** | NewPipeExtractor (`com.github.TeamNewPipe:NewPipeExtractor` via JitPack) | `v0.27.0` |
 | **Networking & Images** | OkHttp (`okhttp`), Coil (`coil-compose`), Palette (`palette-ktx`) | OkHttp `4.10.0` / Coil `2.7.0` / Palette `1.0.0` |
 | **Testing** | JUnit4, Robolectric, AndroidX Compose UI Test, Coroutines Test | JUnit `4.13.2` / Robolectric `4.16.1` |
-| **Native Rust Core** | Rust crate (`rust-core`, `musicplayer_core`), Symphonia `0.5`, AAudio/OpenSL ES (`android_audio_out.c`), `MediaCodecPcmBridge`, Direct JNI + `DirectByteBuffer`, `sha2`, `unicode-normalization` | Rust `2021` / `jni 0.21` (`arm64-v8a`, Kotlin fallback + `PlaybackEngineMode` toggle) |
+| **Native Rust Core (Lean)** | Rust crate (`rust-core`, `musicplayer_core` `v0.2.0`), Direct JNI + `DirectByteBuffer`, `sha2 0.10`, `unicode-normalization 0.1` | Rust `2021` / `jni 0.21` (`arm64-v8a`, Kotlin fallback; utility & optional EQ DSP only — playback stays Media3/ExoPlayer) |
 | **Performance** | AndroidX Profile Installer + startup/hot-path `baseline-prof.txt` | `profileinstaller 1.4.1` |
 
 See also: [`ARCHITECTURE.md`](ARCHITECTURE.md), [`RUST_MIGRATION.md`](RUST_MIGRATION.md), [`GITHUB_ACTIONS_AUDIT.md`](GITHUB_ACTIONS_AUDIT.md), and [`PERFORMANCE_BENCHMARKS.md`](PERFORMANCE_BENCHMARKS.md).
@@ -257,15 +261,13 @@ flowchart TB
         └── smart_mix/scoring.rs                   # AiSmartMixEngine scoring & ranking planner
 ```
 
-### Kotlin + Rust Hybrid Architecture (`rust-core/` + `nativebridge/`)
+### Kotlin + Lean Rust Utility Architecture (`rust-core/` + `nativebridge/`)
 
-CPU-, allocation-, and latency-sensitive audio engine, DSP, parsing, and batch library-intelligence kernels run in **`rust-core` (`libmusicplayer_core.so`, `arm64-v8a`)** via **Direct JNI + `DirectByteBuffer`** (`RustCoreBridge`), while Android lifecycle, Compose UI, Media3 session hosting, TDLib, NewPipe, Room v6, and SAF remain in Kotlin:
+CPU- and allocation-sensitive utility kernels and optional PCM16 EQ DSP can execute in the **lean `rust-core` crate (`libmusicplayer_core.so`, `arm64-v8a`)** via **Direct JNI + `DirectByteBuffer`** (`RustCoreBridge`), while **Media3 / ExoPlayer remains the sole audio playback engine** and Android lifecycle, Compose UI, Media3 session hosting, TDLib, NewPipe, Room v6, and SAF stay in Kotlin:
 
-- **Rust-First Audio Engine (`RustAudioEngineController` + `RustMedia3PlayerAdapter` → `audio/`)**: Coexists alongside the dual `ExoPlayer` decks behind a Settings toggle (`PlaybackEngineMode`: `EXOPLAYER` default until verified on device, vs `RUST_ENGINE`). Targets **AAudio** (API 27+, dynamic `dlopen("libaaudio.so")`) with **OpenSL ES** fallback (`minSdk = 24`) via `native/android_audio_out.c`.
-- **Hybrid Codecs (`symphonia_decoder.rs` + `MediaCodecPcmBridge`)**: Decodes `WAV`, `MP3`, `FLAC`, `OGG/Vorbis`, `AAC/ISOMP4`, and `PCM` in pure Rust via **Symphonia `0.5`**, falling back to Android `MediaCodec` PCM16 pushed over `DirectByteBuffer` for Opus/WebM/HE-AAC/ALAC/APE or unsupported streams.
-- **Zero-Copy Audio DSP (`BiquadEqAudioProcessor` → `eq.rs`)**: Processes `ENCODING_PCM_16BIT` DirectByteBuffers in place with independent per-instance native handles (`eqProcessorA` / `eqProcessorB`), double-precision biquad filters, ReplayGain scaling, and `tanh` soft-clipping protection.
-- **Expanded Rust Core (`DuplicateDetector`, `AiSmartMixEngine`, `LyricsEngine`, `ReplayGainExtractor`, `queryTracksWithRustFallback`)**: Uses compact little-endian binary payloads (`RustBridgePayloads`) instead of JSON/per-object JNI overhead for Vietnamese NFD normalization, SHA-256 hashing (`64 KB` buffered I/O), duplicate clustering, Smart Mix planning, LRC parsing/romanization, library search/filtering, and audio header ReplayGain/BPM extraction.
-- **Automatic Kotlin Runtime Fallback**: `MusicPlayerApplication` initializes `RustCoreBridge` asynchronously on `Dispatchers.IO`. When `.so` is absent (JVM unit tests, non-`arm64-v8a` emulators, or builds without NDK), every call routes seamlessly to its equivalent Kotlin implementation and logs status once to `ActivityLogger` (`RUST_CORE`).
+- **Zero-Copy Audio DSP (`BiquadEqAudioProcessor` → `eq.rs`)**: Processes `ENCODING_PCM_16BIT` DirectByteBuffers in place with independent per-instance native handles (`eqProcessorA` / `eqProcessorB`), pre-allocated in-place biquad coefficients, ReplayGain scaling, and `tanh` soft-clipping protection.
+- **Batched Utility Kernels (`DuplicateDetector`, `AiSmartMixEngine`, `LyricsEngine`, `ReplayGainExtractor`, `queryTracksWithRustFallback`)**: Uses compact little-endian binary payloads (`RustBridgePayloads`) for Vietnamese NFD normalization, SHA-256 hashing (`64 KB` buffered I/O), duplicate clustering, Smart Mix planning, LRC parsing/romanization, library search/filtering, and audio header ReplayGain/BPM extraction.
+- **Automatic Kotlin Runtime Fallback**: `MusicPlayerApplication` initializes `RustCoreBridge` lazily/asynchronously on `Dispatchers.IO`. When `.so` is absent (JVM unit tests, non-`arm64-v8a` emulators, or builds without NDK), every call routes seamlessly to its equivalent Kotlin implementation and logs status once to `ActivityLogger` (`RUST_CORE`).
 
 #### Building with Native Rust (Optional Locally, Enforced in CI)
 To compile `libmusicplayer_core.so` for `arm64-v8a`:
@@ -273,15 +275,15 @@ To compile `libmusicplayer_core.so` for `arm64-v8a`:
 rustup target add aarch64-linux-android
 cargo install cargo-ndk --version 3.5.4 --locked
 # Set ANDROID_NDK_HOME (27.3.13750724 or 27.2.12479018)
-cargo test --manifest-path rust-core/Cargo.toml -- --skip identity_eq_leaves_pcm_bounded_and_clean
+cargo test --manifest-path rust-core/Cargo.toml
 ./gradlew :app:assembleDebug -PrequireRustNative=true -Pksp.incremental=false
 ```
-Without Rust/NDK installed locally, `./gradlew :app:assembleDebug` and `:app:testDebugUnitTest` automatically skip native compilation and run using the verified Kotlin runtime fallback.
+Without Rust/NDK installed locally, `./gradlew :app:assembleDebug` and `:app:testDebugUnitTest` automatically skip native compilation and run using the Kotlin runtime fallback.
 
 #### GitHub Actions CI (`build-apk.yml`)
 - **Single Consolidated Workflow (`.github/workflows/build-apk.yml`)**: Triggers on `push` to `main` and `workflow_dispatch`.
-- Sets up JDK 17 (Temurin), Rust `stable` (`aarch64-linux-android`), hardened `Swatinem/rust-cache@v2` keyed on `Cargo.toml`/`Cargo.lock`/`build.rs`/`native/**`, pinned `cargo-ndk` `3.5.4`, Android NDK (`27.3.13750724` / `27.2.12479018`), and explicit `CC_aarch64_linux_android` / `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER` exports (`aarch64-linux-android24-clang`).
-- Runs host Rust unit tests, seeds `.env` and `debug.keystore` when absent, builds `:app:assembleDebug -PrequireRustNative=true`, runs non-blocking `:app:testDebugUnitTest`, and uploads `app-debug.apk` with `if-no-files-found: error`.
+- Sets up JDK 17 (Temurin), Rust `stable` (`aarch64-linux-android`), `Swatinem/rust-cache@v2` (`shared-key: musicplayer-rust-lean-arm64`), pinned `cargo-ndk` `3.5.4`, Android NDK (`27.3.13750724` / `27.2.12479018`), and `CC_aarch64_linux_android` / `CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER` exports (`aarch64-linux-android24-clang`).
+- Runs host lean Rust unit tests (`cargo test --manifest-path rust-core/Cargo.toml`), builds `:app:assembleDebug -PrequireRustNative=true`, runs **blocking** `:app:testDebugUnitTest`, uploads non-blocking `:app:lintDebug` HTML report, uploads `app-debug.apk`, and optionally builds a signed release APK (`isMinifyEnabled = false`) when signing secrets are configured.
 
 ---
 
@@ -421,7 +423,7 @@ gradle :app:assembleRelease
 - **Verified Migration Path**: Explicit Room migrations exist for `1→2` (`bpm`), `2→3` (`telegramRemoteFileId` + duplicate Telegram cleanup + unique index), `3→4` (`public_channels` & metadata fields), `4→5` (removes deprecated `public_channels` data while preserving personal Telegram tracks), and `5→6` (`albumArtist`, `releaseYear`, `channelCount`, `audioCodec`).
 
 ### DataStore & Encrypted Storage
-- **`SettingsDataStore` (`user_settings.preferences_pb`)**: Stores theme mode, crossfade duration, EQ preset & 10 band gains, preamp, clipping protection, Auto-EQ, loudness normalization, shuffle/repeat, sleep fade-out toggle, lock-screen lyrics toggle, lyric offset, active Telegram account slot, proxy settings, cache cap, SAF tree URI, playback checkpoint (`lastTrackId`, `lastPositionMs`), persistent `searchHistory` (`SEARCH_HISTORY_JSON`, max 20 deduplicated queries), and login flags.
+- **`SettingsDataStore` (`user_settings.preferences_pb`)**: Stores theme mode, crossfade duration, EQ preset & 10 band gains, preamp, clipping protection, Auto-EQ, loudness normalization, shuffle/repeat, sleep fade-out toggle, lock-screen lyrics toggle, lyric offset, active Telegram account slot, proxy settings, cache cap, SAF tree URI, playback checkpoint (`lastTrackId`, `lastPositionMs`), compact queue persistence (`savedQueueTrackIds`, `savedQueueIndex`, max 200), layout preferences (`layoutConfig` / `LAYOUT_CONFIG_JSON`), persistent `searchHistory` (`SEARCH_HISTORY_JSON`, max 20 deduplicated queries), and login flags.
 - **`ListeningBehaviorStore` (`listening_behavior.preferences_pb`)**: JSON-serialized behavioral signals per track (starts, completions, early skips), artist/keyword affinity, and time-of-day genre histogram (`Morning`, `Afternoon`, `Evening`, `Late Night`); resettable on demand alongside Room `playCount` / `lastPlayedEpochMs` and auto-generated smart mixes via *Cài đặt > Nhạc và phát lại > Đặt lại đề xuất & lịch sử nghe*.
 - **`SecureCredentialStore`**: Uses AndroidKeyStore (`AES/GCM/NoPadding`) via `SharedPreferences` (`music_player_secure_store`) to encrypt Telegram API credentials, proxy password, and YouTube session cookies.
 
@@ -470,10 +472,14 @@ Verified from source inspection and test execution:
 
 ## 16. Testing
 
-The repository includes **21 JVM / Robolectric test files** (`app/src/test/java/com/laughing/musicplayer/`), **1 instrumented test** (`app/src/androidTest/`), and Rust unit tests + Criterion benchmarks in `rust-core/`.
+The repository includes **25 JVM / Robolectric test files** (`app/src/test/java/com/laughing/musicplayer/`), **1 instrumented test** (`app/src/androidTest/`), and lean Rust unit tests + Criterion benchmarks in `rust-core/`.
 
 | Test File | Verified Coverage |
 | :--- | :--- |
+| `AdvancedQueueManagementTest.kt` | Queue move/remove/clear upcoming, undo restore, crossfade-safe mutations, compact DataStore queue ID persistence & bounds |
+| `ImmersivePlayerOverlayTest.kt` | Vinyl rotation lifecycle/playback/Reduced Motion gating, synced lyric active-index & tap-to-seek resolution |
+| `LayoutCustomizationTest.kt` | `AppLayoutConfig` sanitization, mandatory nav tab locking, JSON round-trip & corrupt-config recovery, layout screen UI |
+| `AlbumArtworkManagerTest.kt` | Image magic-byte/corruption validation & downscale bounds, safe MP3/FLAC/M4A cover embedding preserving metadata & audio bytes |
 | `ExampleUnitTest.kt` | Template sanity test (`2 + 2 == 4`) |
 | `BackgroundPlaybackDiagnosticsRobolectricTest.kt` | Extraction OPUS→M4A candidate ordering, `expire=` parsing, query-param redaction, concurrent extraction deduplication, `PlaybackDiagnostics` classifier, playback + seek + queue progression, scoped `WakeLock`/`WifiLock` release on pause/stop, `AUDIO_BECOMING_NOISY` non-resumption, stalled-buffering watchdog recovery, `MusicLibraryService.onTaskRemoved()` & `ViewModelStore.clear()` survival (5 tests) |
 | `BackgroundPlaybackRecoveryAndCrossfadeRobolectricTest.kt` | HTTP 403 expiration `forceRefresh`, HTTP 404 OPUS→M4A fallback, HTTP 429 retry recovery, permanent error fast-skip & 3-consecutive-failure cap, offline suspension & mid-playback Wi-Fi→Cellular handoff without duplicate jobs, ready-gated crossfade standby abort & session-swapping completion, mid-crossfade pause abort & pending extraction MediaSession connection, post-crossfade simulated Audio Focus handoff (`ShadowAudioManager` transient loss/regain, ducking, `AUDIO_BECOMING_NOISY`, manual pause/resume, back-to-back crossfades, and notification `play()` clearing `audioFocusSuppressed` after permanent loss) (7 tests) |
@@ -506,11 +512,12 @@ In offline CI or sandboxed containers with a pre-populated local `.m2` cache, pa
 JAVA_TOOL_OPTIONS="-Drobolectric.offline=true -Drobolectric.dependency.dir=/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7" \
   ./gradlew :app:testDebugUnitTest --max-workers=1 --console=plain
 ```
-> **Build & Test Verification Scope**: Android compilation (`:app:assembleDebug` with Kotlin fallback) and JVM/Robolectric unit tests (`:app:testDebugUnitTest`) are verified cleanly in the Android build environment. Native `arm64-v8a` Rust compilation (`cargo test` / `cargo ndk`) runs in GitHub Actions (`.github/workflows/build-apk.yml`), and real audio output (`AAudio`/`OpenSL ES`), `MediaCodec` Opus fallback, locks, and connectivity handoffs must be verified on physical devices.
+> **Build & Test Verification Scope**: Android compilation (`compile_applet`), `:app:testDebugUnitTest` (25 suites / 147 tests — 146 passed on full run; 1 Robolectric timing test `audioFocusAfterCrossfadeHandlesTransientLossDuckingNoisyBackToBackAndManualControls` passed when re-run standalone), and `:app:lintDebug` (10 pre-existing errors, 0 new errors from Phases 2–5) were executed in this container. Native `arm64-v8a` Rust compilation (`cargo test` / `cargo ndk`) runs in GitHub Actions (`.github/workflows/build-apk.yml`) because `rustc`/`cargo`/Android NDK are not installed here. Real-device startup, frame smoothness, RAM, battery, and hardware audio checks remain **NOT VERIFIED ON PHYSICAL DEVICE**.
 
 ### Physical-Device Verification Checklist
-- [ ] **Rust Engine Output (`AAudio` / `OpenSL ES`)**: Toggle *Cài đặt > Nhạc và phát lại > Động cơ phát nhạc* to **Rust Engine**, verify playback/seek/gapless/crossfade and active backend label on an `arm64-v8a` device (plus API 24–26 OpenSL ES fallback if applicable).
-- [ ] **Hybrid Codec Fallback (`Symphonia` → `MediaCodec`)**: Play MP3, FLAC, WAV, OGG/Vorbis, AAC/M4A via Symphonia and Opus/WebM/YouTube streams via `MediaCodecPcmBridge`.
+- [ ] **Startup, Scroll Smoothness, RAM & Battery (2–4 GB RAM devices)**: Measure cold start, scroll frame jank, PSS memory, and idle battery drain on physical hardware (**NOT VERIFIED ON PHYSICAL DEVICE**).
+- [ ] **Album Artwork Tag Embedding & Recovery**: Test explicit-confirmation MP3/FLAC/M4A cover embedding and Android 10+ `RecoverableSecurityException` prompt on real MediaStore files.
+- [ ] **Immersive Player & Queue Gestures**: Verify drag reorder, swipe-to-dismiss Undo, vinyl rotation pause/resume, auto-hide chrome, and portrait/landscape rotation transitions.
 - [ ] **Screen-Off Doze & Battery Restrictions**: Play YouTube OPUS, Telegram progressive `tg://`, and crossfade queues with the screen locked for 15+ minutes on both stock Android and MIUI/HyperOS devices.
 - [ ] **Hardware Audio Focus & Route Changes**: Verify phone call interruptions, notification transient ducks, Bluetooth A2DP disconnect (`AUDIO_BECOMING_NOISY`), and lock-screen Play/Pause after crossfade.
 - [ ] **Wi-Fi ↔ Cellular Network Handoff**: Toggle Wi-Fi mid-stream and verify single recovery without stalled sockets or duplicate queue skips.

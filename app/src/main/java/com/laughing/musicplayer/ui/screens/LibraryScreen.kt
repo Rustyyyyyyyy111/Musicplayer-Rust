@@ -160,6 +160,7 @@ fun LibraryScreen(
     val duplicates by viewModel.duplicateGroups.collectAsStateWithLifecycle()
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val offlineScanState by viewModel.offlineScanState.collectAsStateWithLifecycle()
+    val layoutConfig by viewModel.layoutConfig.collectAsStateWithLifecycle()
     val openScannerSheet = rememberLocalMusicScannerLauncher(viewModel)
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -480,11 +481,17 @@ fun LibraryScreen(
                     CompositionLocalProvider(
                         LocalMinimumInteractiveComponentSize provides if (isCompactLandscape) 32.dp else 48.dp
                     ) {
+                        val orderedTabOptions = remember(layoutConfig.libraryCategoryOrder, layoutConfig.hiddenLibraryCategories) {
+                            val mapped = layoutConfig.visibleLibraryCategories.mapNotNull { cat ->
+                                LibraryTabOption.entries.firstOrNull { it.name == cat.name }
+                            }
+                            mapped + LibraryTabOption.DUPLICATES
+                        }
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(if (isCompactLandscape) 6.dp else 8.dp),
                             modifier = Modifier.testTag("library_category_row")
                         ) {
-                            items(LibraryTabOption.entries) { cat ->
+                            items(items = orderedTabOptions, key = { it.name }) { cat ->
                                 val selected = cat == activeCategory
                                 FilterChip(
                                     selected = selected,
@@ -1401,7 +1408,7 @@ fun LibraryScreen(
             title = { Text("Chọn thể loại cho '${targetTrack.title}'") },
             text = {
                 LazyColumn(modifier = Modifier.height(280.dp)) {
-                    items(GenreType.entries) { g ->
+                    items(items = GenreType.entries, key = { it.name }) { g ->
                         Text(
                             text = "${g.displayNameVi} (EQ: ${g.defaultEqPreset.displayNameVi})",
                             modifier = Modifier

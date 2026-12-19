@@ -7,7 +7,6 @@ import com.laughing.musicplayer.core.model.Track
 import com.laughing.musicplayer.core.util.ReplayGainExtractor
 import com.laughing.musicplayer.nativebridge.RustBridgePayloads
 import com.laughing.musicplayer.nativebridge.RustCoreBridge
-import com.laughing.musicplayer.nativebridge.RustEngineSnapshot
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,51 +30,6 @@ class RustAudioEngineAndCoreExtensionsTest {
     @After
     fun tearDown() {
         RustCoreBridge.resetForTest()
-    }
-
-    @Test
-    fun rustEngineSnapshotParsesValidClampsNegativesAndHandlesShortArray() {
-        val valid = RustEngineSnapshot.fromLongArray(
-            longArrayOf(
-                RustEngineSnapshot.STATE_PLAYING.toLong(),
-                1L, // AAudio
-                1L, // slot 1
-                1L, // isCrossfading = true
-                12_345L,
-                210_000L,
-                8_500L,
-                2L,
-                96_000L,
-                3L
-            )
-        )
-        assertEquals(RustEngineSnapshot.STATE_PLAYING, valid.engineState)
-        assertEquals("AAudio", valid.backendLabel)
-        assertEquals(1, valid.activeSlot)
-        assertTrue(valid.isCrossfading)
-        assertEquals(12_345L, valid.positionMs)
-        assertEquals(210_000L, valid.durationMs)
-        assertEquals(8_500L, valid.bufferedMs)
-        assertEquals(2L, valid.underruns)
-        assertEquals(96_000, valid.sampleRateHz)
-        assertEquals(3, valid.gaplessAdvancedCount)
-
-        assertEquals("OpenSL ES", RustEngineSnapshot(backendKind = 2).backendLabel)
-        assertEquals("Host Mock", RustEngineSnapshot(backendKind = 3).backendLabel)
-        assertEquals("Pending", RustEngineSnapshot(backendKind = 99).backendLabel)
-
-        val clamped = RustEngineSnapshot.fromLongArray(
-            longArrayOf(2L, 2L, 0L, 0L, -50L, -10L, -5L, -3L, 100L, -1L)
-        )
-        assertEquals(0L, clamped.positionMs)
-        assertEquals(0L, clamped.durationMs)
-        assertEquals(0L, clamped.bufferedMs)
-        assertEquals(0L, clamped.underruns)
-        assertEquals(8_000, clamped.sampleRateHz)
-        assertEquals(0, clamped.gaplessAdvancedCount)
-
-        val short = RustEngineSnapshot.fromLongArray(longArrayOf(1L, 2L))
-        assertEquals(RustEngineSnapshot(), short)
     }
 
     @Test

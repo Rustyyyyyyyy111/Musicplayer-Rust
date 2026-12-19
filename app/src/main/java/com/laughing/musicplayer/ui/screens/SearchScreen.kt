@@ -264,7 +264,7 @@ fun SearchScreen(
                         horizontalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 8.dp),
                         modifier = Modifier.testTag("unified_search_tabs")
                     ) {
-                        items(UnifiedSearchTab.entries) { tab ->
+                        items(items = UnifiedSearchTab.entries, key = { it.name }) { tab ->
                             val selected = searchState.activeTab == tab
                             FilterChip(
                                 selected = selected,
@@ -304,7 +304,7 @@ fun SearchScreen(
                                 modifier = Modifier.weight(1f),
                                 horizontalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 8.dp)
                             ) {
-                                items(YouTubeSearchTab.entries) { subTab ->
+                                items(items = YouTubeSearchTab.entries, key = { it.name }) { subTab ->
                                     val selectedSub = searchState.youtubeSubTab == subTab
                                     FilterChip(
                                         selected = selectedSub,
@@ -403,7 +403,7 @@ fun SearchScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.testTag("explore_moods_row")
                         ) {
-                            items(YouTubeExploreMood.entries) { mood ->
+                            items(items = YouTubeExploreMood.entries, key = { it.name }) { mood ->
                                 val selected = exploreState.selectedMood == mood
                                 FilterChip(
                                     selected = selected,

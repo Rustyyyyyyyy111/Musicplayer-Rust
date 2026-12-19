@@ -42,6 +42,7 @@ import com.laughing.musicplayer.integrations.NetworkProxyManager
 import com.laughing.musicplayer.integrations.PlaylistAndSmartMixManager
 import com.laughing.musicplayer.lyrics.LyricsEngine
 import com.laughing.musicplayer.nativebridge.RustCoreBridge
+import com.laughing.musicplayer.ui.theme.ArtworkEffectsCache
 import com.laughing.musicplayer.widget.WidgetStateManager
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -76,13 +77,15 @@ class AppContainer(context: Context) {
     )
     val networkProxyManager = NetworkProxyManager(settingsDataStore, youTubeCookieManager, activityLogger)
 
-    val offlineMusicRepository = OfflineMusicRepository(
-        appContext,
-        database.trackDao(),
-        storageManager,
-        settingsDataStore,
-        activityLogger
-    )
+    val offlineMusicRepository by lazy {
+        OfflineMusicRepository(
+            appContext,
+            database.trackDao(),
+            storageManager,
+            settingsDataStore,
+            activityLogger
+        )
+    }
 
     val telegramRateLimiter = TelegramRateLimiter(settingsDataStore, activityLogger)
     val telegramCore = TelegramCore(appContext, credentialStore, activityLogger, telegramRateLimiter)
@@ -103,52 +106,62 @@ class AppContainer(context: Context) {
         storageManager,
         activityLogger
     )
-    val telegramForumTopics = TelegramForumTopics(
-        telegramCore,
-        database.telegramDao(),
-        database.trackDao(),
-        activityLogger,
-        telegramRateLimiter
-    )
-    val telegramChatBrowser = TelegramChatBrowser(
-        telegramCore,
-        telegramForumTopics,
-        database.telegramDao(),
-        database.trackDao(),
-        activityLogger,
-        telegramRateLimiter
-    )
-    val telegramMessageScanner = TelegramMessageScanner(
-        telegramCore,
-        telegramForumTopics,
-        database.trackDao(),
-        database.telegramDao(),
-        settingsDataStore,
-        storageManager,
-        activityLogger,
-        telegramRateLimiter
-    )
-    val telegramMusicRepository = TelegramMusicRepository(
-        appContext,
-        telegramCore,
-        telegramFileResolver,
-        telegramChatBrowser,
-        telegramMessageScanner,
-        database.trackDao(),
-        database.downloadCacheDao(),
-        storageManager,
-        activityLogger,
-        telegramRateLimiter
-    )
+    val telegramForumTopics by lazy {
+        TelegramForumTopics(
+            telegramCore,
+            database.telegramDao(),
+            database.trackDao(),
+            activityLogger,
+            telegramRateLimiter
+        )
+    }
+    val telegramChatBrowser by lazy {
+        TelegramChatBrowser(
+            telegramCore,
+            telegramForumTopics,
+            database.telegramDao(),
+            database.trackDao(),
+            activityLogger,
+            telegramRateLimiter
+        )
+    }
+    val telegramMessageScanner by lazy {
+        TelegramMessageScanner(
+            telegramCore,
+            telegramForumTopics,
+            database.trackDao(),
+            database.telegramDao(),
+            settingsDataStore,
+            storageManager,
+            activityLogger,
+            telegramRateLimiter
+        )
+    }
+    val telegramMusicRepository by lazy {
+        TelegramMusicRepository(
+            appContext,
+            telegramCore,
+            telegramFileResolver,
+            telegramChatBrowser,
+            telegramMessageScanner,
+            database.trackDao(),
+            database.downloadCacheDao(),
+            storageManager,
+            activityLogger,
+            telegramRateLimiter
+        )
+    }
 
     val youTubeMusicRepository = YouTubeMusicRepository(networkProxyManager, database.trackDao(), activityLogger)
-    val youTubeDownloadManager = YouTubeDownloadManager(
-        appContext,
-        database.trackDao(),
-        database.downloadCacheDao(),
-        storageManager,
-        activityLogger
-    )
+    val youTubeDownloadManager by lazy {
+        YouTubeDownloadManager(
+            appContext,
+            database.trackDao(),
+            database.downloadCacheDao(),
+            storageManager,
+            activityLogger
+        )
+    }
 
     val playlistAndSmartMixManager = PlaylistAndSmartMixManager(
         database.playlistDao(),
@@ -157,14 +170,16 @@ class AppContainer(context: Context) {
     )
 
     val listeningBehaviorStore = ListeningBehaviorStore(appContext)
-    val aiSmartMixEngine = AiSmartMixEngine(youTubeMusicRepository, activityLogger)
+    val aiSmartMixEngine by lazy { AiSmartMixEngine(youTubeMusicRepository, activityLogger) }
     val networkMonitor = AndroidNetworkMonitor(appContext, activityLogger)
 
-    val lyricsEngine = LyricsEngine(
-        storageManager,
-        { networkProxyManager.getHttpClient() },
-        activityLogger
-    )
+    val lyricsEngine by lazy {
+        LyricsEngine(
+            storageManager,
+            { networkProxyManager.getHttpClient() },
+            activityLogger
+        )
+    }
 
     val playerController = DualPlayerCrossfadeController(
         appContext,
@@ -182,17 +197,30 @@ class AppContainer(context: Context) {
         networkMonitor = networkMonitor
     )
 
-    val audioTagEditor = AudioTagEditor(
-        appContext,
-        database.trackDao(),
-        activityLogger
-    )
+    val audioTagEditor by lazy {
+        AudioTagEditor(
+            appContext,
+            database.trackDao(),
+            activityLogger
+        )
+    }
 
-    val castPlaybackCoordinator = CastPlaybackCoordinator(
-        appContext,
-        playerController,
-        activityLogger
-    )
+    val albumArtworkManager by lazy {
+        com.laughing.musicplayer.data.storage.AlbumArtworkManager(
+            appContext,
+            database.trackDao(),
+            { networkProxyManager.getHttpClient() },
+            activityLogger
+        )
+    }
+
+    val castPlaybackCoordinator by lazy {
+        CastPlaybackCoordinator(
+            appContext,
+            playerController,
+            activityLogger
+        )
+    }
 
     @Volatile
     private var mediaControllerFuture: ListenableFuture<MediaController>? = null
@@ -389,6 +417,11 @@ class MusicPlayerApplication : Application(), androidx.work.Configuration.Provid
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        ArtworkEffectsCache.trimMemory(level)
     }
 
     override fun onTerminate() {

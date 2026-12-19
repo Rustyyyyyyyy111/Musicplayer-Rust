@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Remove
@@ -85,6 +86,7 @@ fun NowPlayingMoreSheet(
     onOpenSleepMode: () -> Unit,
     onOpenEditTags: () -> Unit,
     onAddToPlaylist: (() -> Unit)? = null,
+    onOpenArtworkManager: (() -> Unit)? = null,
     remainingTimerMs: Long = playback.sleepTimerRemainingMs
 ) {
     val colors = LocalMusicPlayerColors.current
@@ -204,6 +206,17 @@ fun NowPlayingMoreSheet(
                         testTag = "more_menu_edit_tags",
                         onClick = onOpenEditTags
                     )
+                    if (onOpenArtworkManager != null) {
+                        HorizontalDivider(color = colors.divider)
+                        MoreMenuRow(
+                            icon = Icons.Filled.Image,
+                            title = "Quản lý ảnh bìa",
+                            subtitle = "Tìm bìa online, chọn từ máy hoặc nhúng vào tệp nhạc",
+                            accentBadge = false,
+                            testTag = "more_menu_artwork_manager",
+                            onClick = onOpenArtworkManager
+                        )
+                    }
                     if (onAddToPlaylist != null) {
                         HorizontalDivider(color = colors.divider)
                         MoreMenuRow(

@@ -25,9 +25,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -57,12 +59,14 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -105,7 +109,6 @@ import com.laughing.musicplayer.BuildConfig
 import com.laughing.musicplayer.core.model.CacheLimitOption
 import com.laughing.musicplayer.core.model.DownloadStatus
 import com.laughing.musicplayer.core.model.EqPreset
-import com.laughing.musicplayer.core.model.PlaybackEngineMode
 import com.laughing.musicplayer.core.model.ProxyConfig
 import com.laughing.musicplayer.core.model.ProxyType
 import com.laughing.musicplayer.core.model.TelegramChatType
@@ -138,12 +141,12 @@ fun SettingsScreen(
     onOpenCarMode: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenActivityLogs: () -> Unit,
-    onOpenNowPlaying: () -> Unit
+    onOpenNowPlaying: () -> Unit,
+    onOpenLayoutCustomization: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val colors = LocalMusicPlayerColors.current
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
-    val playbackState by viewModel.playbackState.collectAsStateWithLifecycle()
     val cacheSizeBytes by viewModel.cacheSizeBytes.collectAsStateWithLifecycle()
     val tgAuth by viewModel.telegramAuthState.collectAsStateWithLifecycle()
     val isScanningTg by viewModel.isScanningTelegram.collectAsStateWithLifecycle()
@@ -152,9 +155,7 @@ fun SettingsScreen(
     val offlineScanState by viewModel.offlineScanState.collectAsStateWithLifecycle()
     val isExportingLogs by viewModel.isExportingLogs.collectAsStateWithLifecycle()
     val isResettingPersonalization by viewModel.isResettingPersonalization.collectAsStateWithLifecycle()
-    val rustBridgeStatus = remember(playbackState.activeEngineMode, prefs.playbackEngineMode) {
-        viewModel.getRustBridgeStatus()
-    }
+    val rustBridgeStatus = remember { viewModel.getRustBridgeStatus() }
     val openScannerSheet = rememberLocalMusicScannerLauncher(viewModel)
 
     LaunchedEffect(viewModel) {
@@ -232,6 +233,7 @@ fun SettingsScreen(
                 Column(modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp)) {
                     SettingsSectionHeader("Hiển thị")
                     AppleCard(cornerRadius = 22.dp) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -303,6 +305,55 @@ fun SettingsScreen(
                                 contentDescription = null,
                                 tint = colors.textSecondary
                             )
+                        }
+                        HorizontalDivider(
+                            color = colors.divider,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenLayoutCustomization() }
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                                .testTag("setting_layout_customization_row"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.accent.copy(alpha = if (colors.isDark) 0.24f else 0.14f),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Tune,
+                                        contentDescription = "Tùy chỉnh bố cục",
+                                        tint = if (colors.themeMode == ThemeMode.LIQUID_GLASS) Color.White else colors.accent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Tùy chỉnh bố cục",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = "Sắp xếp Trang chủ, Thư viện, tab và mật độ hiển thị",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = colors.textSecondary
+                            )
+                        }
                         }
                     }
                 }
@@ -519,95 +570,6 @@ fun SettingsScreen(
             SettingsSectionHeader("Nhạc và phát lại")
             AppleCard(cornerRadius = 22.dp) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
-                            .testTag("setting_playback_engine_card"),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.GraphicEq,
-                                    contentDescription = "Động cơ phát nhạc",
-                                    tint = colors.accent,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Spacer(modifier = Modifier.width(14.dp))
-                                Column {
-                                    Text(
-                                        text = "Động cơ phát nhạc",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = colors.textPrimary
-                                    )
-                                    Text(
-                                        text = if (playbackState.engineSwitchInProgress) {
-                                            "Đang chuyển: ${playbackState.activeEngineBackendLabel}"
-                                        } else {
-                                            "Đang chạy: ${playbackState.activeEngineBackendLabel} • Lõi: ${rustBridgeStatus.backendLabel}"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.textSecondary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            val isExoSelected = prefs.playbackEngineMode == PlaybackEngineMode.EXOPLAYER
-                            val isRustSelected = prefs.playbackEngineMode == PlaybackEngineMode.RUST_ENGINE
-                            val switching = playbackState.engineSwitchInProgress
-                            FilterChip(
-                                selected = isExoSelected,
-                                enabled = !switching,
-                                onClick = { viewModel.setPlaybackEngineMode(PlaybackEngineMode.EXOPLAYER) },
-                                label = {
-                                    Text(
-                                        text = "ExoPlayer (Media3)",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                colors = appleFilterChipColors(),
-                                border = appleFilterChipBorder(isExoSelected),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("engine_mode_exoplayer")
-                            )
-                            FilterChip(
-                                selected = isRustSelected,
-                                enabled = !switching,
-                                onClick = { viewModel.setPlaybackEngineMode(PlaybackEngineMode.RUST_ENGINE) },
-                                label = {
-                                    Text(
-                                        text = "Rust Audio Engine",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                colors = appleFilterChipColors(),
-                                border = appleFilterChipBorder(isRustSelected),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("engine_mode_rust")
-                            )
-                        }
-                    }
-                    SettingsDivider()
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -850,6 +812,7 @@ fun SettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 24.dp)
@@ -1070,7 +1033,7 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Ngôn ngữ mặc định: Tiếng Việt (vi-VN)")
                     Text("Kiến trúc bản dựng: arm64-v8a (không tương thích máy 32-bit hoặc giả lập x86/x86_64)")
-                    Text("Động cơ âm thanh: ${playbackState.activeEngineBackendLabel} + Rust Core (${rustBridgeStatus.backendLabel}) + 10-Band Biquad EQ + Dual-Deck Crossfade + Telegram TDLib")
+                    Text("Động cơ âm thanh: ExoPlayer (Media3) + Rust Core (${rustBridgeStatus.backendLabel}) + 10-Band Biquad EQ + Dual-Deck Crossfade + Telegram TDLib")
                 }
             },
             confirmButton = {

@@ -1,7 +1,6 @@
 use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion};
 use musicplayer_core::audio::eq::{BiquadEqProcessorCore, EqSettings};
 use musicplayer_core::library::duplicate::{find_duplicates, DuplicateTrackInput};
-use musicplayer_core::audio::resampler::StereoResampler;
 use musicplayer_core::library::query::{query_tracks, LibraryQueryRequest, QueryTrackEntry};
 use musicplayer_core::lyrics::parse_lrc;
 use musicplayer_core::smart_mix::scoring::{plan_smart_mix, SmartMixRequest, SmartMixTrackInput};
@@ -30,20 +29,6 @@ fn bench_biquad_eq(c: &mut Criterion) {
             });
         });
     }
-    group.finish();
-}
-
-fn bench_resampler(c: &mut Criterion) {
-    let mut group = c.benchmark_group("audio_resampler_441_to_48k");
-    let mut resampler = StereoResampler::new(44_100, 48_000);
-    let input = vec![0.25f32; 4096 * 2];
-    let mut out = Vec::with_capacity(4800 * 2);
-    group.bench_function("4096_frames", |b| {
-        b.iter(|| {
-            resampler.process_stereo(black_box(&input), &mut out);
-            black_box(out.len());
-        });
-    });
     group.finish();
 }
 
@@ -144,7 +129,6 @@ fn bench_lrc_and_query(c: &mut Criterion) {
 criterion_group!(
     benches,
     bench_biquad_eq,
-    bench_resampler,
     bench_duplicate_detector,
     bench_smart_mix,
     bench_lrc_and_query
