@@ -78,6 +78,14 @@ abstract class BuildRustCoreArm64Task : DefaultTask() {
   @get:PathSensitive(PathSensitivity.RELATIVE)
   abstract val rustSrcDir: DirectoryProperty
 
+  @get:InputDirectory
+  @get:PathSensitive(PathSensitivity.RELATIVE)
+  abstract val rustNativeDir: DirectoryProperty
+
+  @get:InputFile
+  @get:PathSensitive(PathSensitivity.RELATIVE)
+  abstract val rustBuildRs: RegularFileProperty
+
   @get:InputFile
   @get:PathSensitive(PathSensitivity.RELATIVE)
   abstract val cargoToml: RegularFileProperty
@@ -163,6 +171,8 @@ val buildRustCoreArm64 = tasks.register<BuildRustCoreArm64Task>("buildRustCoreAr
   val rootRustDir = rootProject.layout.projectDirectory.dir("rust-core")
   rustProjectDir.set(rootRustDir)
   rustSrcDir.set(rootRustDir.dir("src"))
+  rustNativeDir.set(rootRustDir.dir("native"))
+  rustBuildRs.set(rootRustDir.file("build.rs"))
   cargoToml.set(rootRustDir.file("Cargo.toml"))
   requireNative.set(providers.gradleProperty("requireRustNative").map { it.toBoolean() }.orElse(false))
   outputJniDir.set(layout.buildDirectory.dir("generated/rustJniLibs"))
@@ -210,6 +220,7 @@ dependencies {
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.palette.ktx)
+  implementation(libs.androidx.profileinstaller)
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
   implementation(libs.androidx.work.runtime.ktx)

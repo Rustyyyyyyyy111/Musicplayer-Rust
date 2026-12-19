@@ -4,6 +4,8 @@ import com.laughing.musicplayer.core.model.LyricLine
 import com.laughing.musicplayer.core.model.Track
 import com.laughing.musicplayer.core.util.ActivityLogger
 import com.laughing.musicplayer.data.storage.UnifiedStorageManager
+import com.laughing.musicplayer.nativebridge.RustBridgePayloads
+import com.laughing.musicplayer.nativebridge.RustCoreBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -94,6 +96,13 @@ class LyricsEngine(
     }
 
     fun parseLrc(lrcContent: String): List<LyricLine> {
+        RustCoreBridge.parseLrcNative(lrcContent)?.let { raw ->
+            RustBridgePayloads.decodeLrcResponse(raw)?.let { return it }
+        }
+        return parseLrcKotlin(lrcContent)
+    }
+
+    internal fun parseLrcKotlin(lrcContent: String): List<LyricLine> {
         val result = mutableListOf<LyricLine>()
         lrcContent.lines().forEach { line ->
             val matches = timeTagRegex.findAll(line).toList()

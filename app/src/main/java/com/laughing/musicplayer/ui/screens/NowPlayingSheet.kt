@@ -170,7 +170,7 @@ fun NowPlayingSheet(
     val reducedMotion = rememberReducedMotionEnabled()
     val playback by viewModel.playbackState.collectAsStateWithLifecycle()
     val liquidArtwork by viewModel.liquidGlassArtwork.collectAsStateWithLifecycle()
-    val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
+    val resolvedCurrentTrack by viewModel.currentResolvedTrack.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
     val castState by viewModel.castUiState.collectAsStateWithLifecycle()
     val sleepCalmLockEnabled by viewModel.sleepCalmLockEnabled.collectAsStateWithLifecycle()
@@ -178,9 +178,7 @@ fun NowPlayingSheet(
     val isSavingTags by viewModel.isSavingTrackTags.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val rawTrack = playback.currentTrack ?: return
-    val track = remember(rawTrack, allTracks) {
-        allTracks.firstOrNull { it.id == rawTrack.id } ?: rawTrack
-    }
+    val track = resolvedCurrentTrack?.takeIf { it.id == rawTrack.id } ?: rawTrack
 
     var showLyricsView by rememberSaveable { mutableStateOf(false) }
     var showQueueSheet by rememberSaveable { mutableStateOf(false) }
@@ -956,7 +954,11 @@ private fun NowPlayingLyricsBody(
             modifier = modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            itemsIndexed(lines) { idx, line ->
+            itemsIndexed(
+                items = lines,
+                key = { idx, line -> "lyr_${idx}_${line.timestampMs}" },
+                contentType = { _, _ -> "lyric_line" }
+            ) { idx, line ->
                 val isActive = idx == activeIdx
                 Column(
                     modifier = Modifier
@@ -1295,7 +1297,11 @@ fun NowPlayingQueueSheet(
                     .weight(1f, fill = false)
                     .heightIn(max = 340.dp)
             ) {
-                itemsIndexed(queue) { idx, item ->
+                itemsIndexed(
+                    items = queue,
+                    key = { idx, item -> "q_${idx}_${item.id}" },
+                    contentType = { _, _ -> "queue_item" }
+                ) { idx, item ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

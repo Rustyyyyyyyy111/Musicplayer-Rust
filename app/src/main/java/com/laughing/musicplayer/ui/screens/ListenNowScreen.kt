@@ -183,7 +183,7 @@ fun ListenNowScreen(viewModel: MusicPlayerViewModel) {
                                     )
                                 }
                             }
-                            items(showcaseTracks.take(12), key = { "recent_${it.id}" }) { track ->
+                            items(showcaseTracks.take(12), key = { "recent_${it.id}" }, contentType = { "track_row" }) { track ->
                                 TrackRowItem(
                                     track = track,
                                     isCurrent = playback.currentTrack?.id == track.id,
@@ -270,7 +270,7 @@ fun ListenNowScreen(viewModel: MusicPlayerViewModel) {
                             )
                         }
                     }
-                    items(showcaseTracks.take(12), key = { "recent_${it.id}" }) { track ->
+                    items(showcaseTracks.take(12), key = { "recent_${it.id}" }, contentType = { "track_row" }) { track ->
                         TrackRowItem(
                             track = track,
                             isCurrent = playback.currentTrack?.id == track.id,
@@ -388,7 +388,11 @@ fun ListenNowScreen(viewModel: MusicPlayerViewModel) {
                         .heightIn(max = 460.dp),
                     contentPadding = PaddingValues(vertical = 8.dp)
                 ) {
-                    itemsIndexed(aiMix.tracks, key = { idx, t -> "ai_sheet_${idx}_${t.id}" }) { index, track ->
+                    itemsIndexed(
+                        aiMix.tracks,
+                        key = { idx, t -> "ai_sheet_${idx}_${t.id}" },
+                        contentType = { _, _ -> "track_row" }
+                    ) { index, track ->
                         TrackRowItem(
                             track = track,
                             isCurrent = playback.currentTrack?.id == track.id,

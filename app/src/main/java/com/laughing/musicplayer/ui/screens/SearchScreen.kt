@@ -455,7 +455,7 @@ fun SearchScreen(
                                     }
                                 )
                             }
-                            items(exploreState.moodTracks, key = { "mood_tr_${it.id}" }) { track ->
+                            items(exploreState.moodTracks, key = { "mood_tr_${it.id}" }, contentType = { "track_row" }) { track ->
                                 UnifiedTrackRow(
                                     track = track,
                                     currentTrackId = playback.currentTrack?.id,
@@ -524,7 +524,7 @@ fun SearchScreen(
                     }
                 )
             }
-            items(exploreState.chartTracks, key = { "exp_chart_${it.id}" }) { track ->
+            items(exploreState.chartTracks, key = { "exp_chart_${it.id}" }, contentType = { "track_row" }) { track ->
                 UnifiedTrackRow(
                     track = track,
                     currentTrackId = playback.currentTrack?.id,
@@ -547,7 +547,7 @@ fun SearchScreen(
                     }
                 )
             }
-            items(exploreState.trendingTracks, key = { "exp_trend_${it.id}" }) { track ->
+            items(exploreState.trendingTracks, key = { "exp_trend_${it.id}" }, contentType = { "track_row" }) { track ->
                 UnifiedTrackRow(
                     track = track,
                     currentTrackId = playback.currentTrack?.id,
@@ -575,7 +575,7 @@ fun SearchScreen(
                 compact = useCompactRows
             )
         }
-        items(searchState.offlineResults, key = { "off_${it.id}" }) { track ->
+        items(searchState.offlineResults, key = { "off_${it.id}" }, contentType = { "track_row" }) { track ->
             UnifiedTrackRow(
                 track = track,
                 currentTrackId = playback.currentTrack?.id,
@@ -595,7 +595,7 @@ fun SearchScreen(
                 compact = useCompactRows
             )
         }
-        items(searchState.telegramResults, key = { "tg_${it.id}" }) { track ->
+        items(searchState.telegramResults, key = { "tg_${it.id}" }, contentType = { "track_row" }) { track ->
             UnifiedTrackRow(
                 track = track,
                 currentTrackId = playback.currentTrack?.id,
@@ -638,7 +638,7 @@ fun SearchScreen(
                     compact = useCompactRows
                 )
             }
-            items(searchState.youtubeTracks, key = { "yt_${it.id}" }) { track ->
+            items(searchState.youtubeTracks, key = { "yt_${it.id}" }, contentType = { "track_row" }) { track ->
                 UnifiedTrackRow(
                     track = track,
                     currentTrackId = playback.currentTrack?.id,
@@ -651,7 +651,7 @@ fun SearchScreen(
             }
         }
                     if (searchState.youtubeCollections.isNotEmpty()) {
-                        items(searchState.youtubeCollections, key = { "ytc_${it.id}" }) { item ->
+                        items(searchState.youtubeCollections, key = { "ytc_${it.id}" }, contentType = { "collection_card" }) { item ->
                             AppleCard(
                                 cornerRadius = 18.dp,
                                 onClick = { onOpenPlaylist(item) },

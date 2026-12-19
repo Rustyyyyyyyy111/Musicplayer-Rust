@@ -39,6 +39,7 @@ tdlib = "1.8.56"
 newpipeExtractor = "v0.27.0"
 glance = "1.1.1"
 mediarouter = "1.7.0"
+profileinstaller = "1.4.1"
 
 
 [libraries]
@@ -94,6 +95,7 @@ tdlib-android = { group = "com.github.tdlibx", name = "td", version.ref = "tdlib
 newpipe-extractor = { group = "com.github.TeamNewPipe", name = "NewPipeExtractor", version.ref = "newpipeExtractor" }
 androidx-glance-appwidget = { group = "androidx.glance", name = "glance-appwidget", version.ref = "glance" }
 androidx-glance-material3 = { group = "androidx.glance", name = "glance-material3", version.ref = "glance" }
+androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
 
 
 [plugins]

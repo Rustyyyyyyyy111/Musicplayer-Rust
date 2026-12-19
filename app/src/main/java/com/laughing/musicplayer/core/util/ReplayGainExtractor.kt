@@ -3,6 +3,7 @@ package com.laughing.musicplayer.core.util
 import com.laughing.musicplayer.core.model.AudioFormat
 import com.laughing.musicplayer.core.model.MusicSource
 import com.laughing.musicplayer.core.model.Track
+import com.laughing.musicplayer.nativebridge.RustCoreBridge
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.charset.Charset
@@ -25,6 +26,22 @@ object ReplayGainExtractor {
     private val titleBpmRegex = Regex("\\b(\\d{2,3})\\s*bpm\\b", RegexOption.IGNORE_CASE)
 
     fun analyzeFile(file: File, titleHint: String = "", fileNameHint: String = ""): AudioTagAnalysis {
+        if (!file.exists() || !file.canRead() || file.length() < 16L) {
+            return AudioTagAnalysis(bpm = extractBpmFromText(titleHint, fileNameHint))
+        }
+        RustCoreBridge.analyzeAudioHeadersNative(file.absolutePath)?.let { arr ->
+            if (arr.size >= 3) {
+                val hasRg = arr[0] > 0.5f
+                val rgDb = if (hasRg) arr[1].coerceIn(-15f, 15f) else null
+                val nativeBpm = arr[2].toInt().takeIf { it in 40..260 } ?: 0
+                val resolvedBpm = if (nativeBpm > 0) nativeBpm else extractBpmFromText(titleHint, fileNameHint)
+                return AudioTagAnalysis(replayGainDb = rgDb, bpm = resolvedBpm)
+            }
+        }
+        return analyzeFileKotlin(file, titleHint, fileNameHint)
+    }
+
+    internal fun analyzeFileKotlin(file: File, titleHint: String = "", fileNameHint: String = ""): AudioTagAnalysis {
         if (!file.exists() || !file.canRead() || file.length() < 16L) {
             return AudioTagAnalysis(bpm = extractBpmFromText(titleHint, fileNameHint))
         }

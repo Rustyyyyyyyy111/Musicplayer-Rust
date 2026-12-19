@@ -1,0 +1,14 @@
+# Startup & playback hot-path Baseline Profile rules for Music Player
+# Helps ART ahead-of-time compile core app startup, navigation, Compose list rendering, and audio bridge classes.
+HSPLcom/laughing/musicplayer/MusicPlayerApplication;-><init>()V
+HSPLcom/laughing/musicplayer/MusicPlayerApplication;->onCreate()V
+HSPLcom/laughing/musicplayer/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLcom/laughing/musicplayer/nativebridge/RustCoreBridge;->ensureInitialized(Lcom/laughing/musicplayer/core/util/ActivityLogger;)Lcom/laughing/musicplayer/nativebridge/NativeBridgeStatus;
+HSPLcom/laughing/musicplayer/nativebridge/RustCoreBridge;->isNativeAvailable()Z
+HSPLcom/laughing/musicplayer/audio/DualPlayerCrossfadeController;-><init>(**)**
+HSPLcom/laughing/musicplayer/audio/DualPlayerCrossfadeController;->getActiveMediaPlayer()Landroidx/media3/common/Player;
+HSPLcom/laughing/musicplayer/audio/DualPlayerCrossfadeController;->getActivePlayer()Landroidx/media3/exoplayer/ExoPlayer;
+HSPLcom/laughing/musicplayer/audio/RustAudioEngineController;->pollSnapshot()Lcom/laughing/musicplayer/nativebridge/RustEngineSnapshot;
+HSPLcom/laughing/musicplayer/ui/viewmodel/MusicPlayerViewModel;->queryTracksWithRustFallback(**)**
+HSPLcom/laughing/musicplayer/lyrics/LyricsEngine;->parseLrc(Ljava/lang/String;)Ljava/util/List;
+HSPLcom/laughing/musicplayer/core/util/VietnameseTextNormalizer;->matches(Ljava/lang/String;Ljava/lang/String;)Z

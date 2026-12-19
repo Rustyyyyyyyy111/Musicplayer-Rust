@@ -1283,7 +1283,8 @@ fun TrackRowItem(
                 artworkUri = track.artworkUri,
                 contentDescription = track.title,
                 modifier = Modifier.size(if (compact) 40.dp else 48.dp),
-                cornerRadius = 8.dp
+                cornerRadius = 8.dp,
+                decodeSizePx = 160
             )
             Column(
                 modifier = Modifier

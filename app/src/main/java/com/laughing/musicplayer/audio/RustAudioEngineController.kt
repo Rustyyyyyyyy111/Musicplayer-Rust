@@ -73,7 +73,7 @@ class RustAudioEngineController(
     private val snapshotBuffer = LongArray(10)
 
     private val _snapshot = MutableStateFlow(RustEngineSnapshot())
-    val snapshot: StateFlow<RustEngineSnapshot> = _snapshot.asStateFlow()
+    internal val snapshot: StateFlow<RustEngineSnapshot> = _snapshot.asStateFlow()
 
     var onSlotError: ((slot: Int, message: String, throwable: Throwable?) -> Unit)? = null
 
@@ -324,7 +324,7 @@ class RustAudioEngineController(
         )
     }
 
-    fun pollSnapshot(): RustEngineSnapshot {
+    internal fun pollSnapshot(): RustEngineSnapshot {
         val handle = engineHandle
         if (handle <= 0L || !RustCoreBridge.enginePollSnapshot(handle, snapshotBuffer)) {
             return _snapshot.value

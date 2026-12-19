@@ -141,6 +141,11 @@ fun LibraryScreen(
     val colors = LocalMusicPlayerColors.current
     val selectedSource by viewModel.selectedLibrarySource.collectAsStateWithLifecycle()
     val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
+    val sourceTracks by viewModel.librarySourceTracks.collectAsStateWithLifecycle()
+    val localFilteredTracks by viewModel.libraryLocalFilteredTracks.collectAsStateWithLifecycle()
+    val artistDrillTracks by viewModel.libraryArtistDrillTracks.collectAsStateWithLifecycle()
+    val albumDrillTracks by viewModel.libraryAlbumDrillTracks.collectAsStateWithLifecycle()
+    val genreDrillTracks by viewModel.libraryGenreDrillTracks.collectAsStateWithLifecycle()
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val downloaded by viewModel.downloadedTracks.collectAsStateWithLifecycle()
     val recent by viewModel.recentTracks.collectAsStateWithLifecycle()
@@ -275,40 +280,19 @@ fun LibraryScreen(
         }
     }
 
-    val sourceTracks = remember(allTracks, selectedSource) {
-        allTracks.filter { it.source == selectedSource }
-    }
-
     val localSearchQuery = localSearchValue.text.trim()
     val isFilteringLocally = isLocalSearchVisible && localSearchQuery.isNotEmpty()
-    val localFilteredTracks = remember(allTracks, localSearchQuery, isFilteringLocally) {
-        if (!isFilteringLocally) {
-            emptyList()
-        } else {
-            allTracks.filter { track ->
-                val blob = "${track.title} ${track.artist} ${track.album} ${track.telegramTopicName.orEmpty()} ${track.fileName}"
-                VietnameseTextNormalizer.matches(blob, localSearchQuery)
-            }
-        }
+
+    LaunchedEffect(localSearchQuery, isLocalSearchVisible) {
+        viewModel.updateLocalLibraryQuery(if (isLocalSearchVisible) localSearchQuery else "")
     }
 
-    val artistDrillTracks = remember(sourceTracks, selectedArtistGroup) {
-        val target = selectedArtistGroup ?: return@remember emptyList()
-        if (target.isTelegramTopic && target.chatId != null && target.threadId != null) {
-            sourceTracks.filter { it.telegramChatId == target.chatId && it.telegramThreadId == target.threadId }
-        } else {
-            sourceTracks.filter { it.artist == target.name }
-        }
-    }
-
-    val albumDrillTracks = remember(sourceTracks, selectedAlbumName) {
-        val album = selectedAlbumName ?: return@remember emptyList()
-        sourceTracks.filter { it.album == album }
-    }
-
-    val genreDrillTracks = remember(allTracks, selectedGenre) {
-        val genre = selectedGenre ?: return@remember emptyList()
-        allTracks.filter { it.genre == genre }
+    LaunchedEffect(selectedArtistGroup, selectedAlbumName, selectedGenre) {
+        viewModel.updateLibraryDrillFilters(
+            artistGroup = selectedArtistGroup,
+            albumName = selectedAlbumName,
+            genre = selectedGenre
+        )
     }
 
     val bottomClearance = LocalMiniPlayerBottomClearance.current
@@ -663,7 +647,7 @@ fun LibraryScreen(
                         }
                     }
                 } else {
-                    items(localFilteredTracks, key = { "loc_${it.id}" }) { track ->
+                    items(localFilteredTracks, key = { "loc_${it.id}" }, contentType = { "track_row" }) { track ->
                         TrackRowItem(
                             track = track,
                             isCurrent = playback.currentTrack?.id == track.id,
@@ -680,7 +664,7 @@ fun LibraryScreen(
                     }
                 }
             } else if (selectedArtistGroup != null) {
-                items(artistDrillTracks, key = { it.id }) { track ->
+                items(artistDrillTracks, key = { it.id }, contentType = { "track_row" }) { track ->
                     TrackRowItem(
                         track = track,
                         isCurrent = playback.currentTrack?.id == track.id,
@@ -695,7 +679,7 @@ fun LibraryScreen(
                     )
                 }
             } else if (selectedAlbumName != null) {
-                items(albumDrillTracks, key = { it.id }) { track ->
+                items(albumDrillTracks, key = { it.id }, contentType = { "track_row" }) { track ->
                     TrackRowItem(
                         track = track,
                         isCurrent = playback.currentTrack?.id == track.id,
@@ -710,7 +694,7 @@ fun LibraryScreen(
                     )
                 }
             } else if (selectedGenre != null) {
-                items(genreDrillTracks, key = { it.id }) { track ->
+                items(genreDrillTracks, key = { it.id }, contentType = { "track_row" }) { track ->
                     TrackRowItem(
                         track = track,
                         isCurrent = playback.currentTrack?.id == track.id,
@@ -745,7 +729,7 @@ fun LibraryScreen(
                         }
                     }
                 } else {
-                    items(smartTracks, key = { "sp_${it.id}" }) { track ->
+                    items(smartTracks, key = { "sp_${it.id}" }, contentType = { "track_row" }) { track ->
                         TrackRowItem(
                             track = track,
                             isCurrent = playback.currentTrack?.id == track.id,
@@ -877,7 +861,8 @@ fun LibraryScreen(
                 } else {
                     itemsIndexed(
                         selectedPlaylistTracks,
-                        key = { _, t -> "pl_${activePl.id}_${t.id}" }
+                        key = { _, t -> "pl_${activePl.id}_${t.id}" },
+                        contentType = { _, _ -> "playlist_track_row" }
                     ) { index, track ->
                         Column(modifier = Modifier.fillMaxWidth()) {
                             TrackRowItem(
@@ -963,7 +948,7 @@ fun LibraryScreen(
                                 )
                             }
                         } else {
-                            items(sourceTracks, key = { it.id }) { track ->
+                            items(sourceTracks, key = { it.id }, contentType = { "track_row" }) { track ->
                                 TrackRowItem(
                                     track = track,
                                     isCurrent = playback.currentTrack?.id == track.id,
@@ -982,7 +967,7 @@ fun LibraryScreen(
                     }
 
                     LibraryTabOption.ARTISTS -> {
-                        items(artists, key = { it.key }) { artist ->
+                        items(artists, key = { it.key }, contentType = { "artist_card" }) { artist ->
                             AppleCard(
                                 cornerRadius = 18.dp,
                                 onClick = { selectedArtistGroup = artist },
@@ -1029,7 +1014,7 @@ fun LibraryScreen(
                     }
 
                     LibraryTabOption.ALBUMS -> {
-                        items(albums, key = { it.name }) { album ->
+                        items(albums, key = { it.name }, contentType = { "album_card" }) { album ->
                             AppleCard(
                                 cornerRadius = 18.dp,
                                 onClick = { selectedAlbumName = album.name },
@@ -1057,7 +1042,7 @@ fun LibraryScreen(
                     }
 
                     LibraryTabOption.GENRES -> {
-                        items(GenreType.entries) { genre ->
+                        items(GenreType.entries, key = { it.name }, contentType = { "genre_card" }) { genre ->
                             val count = genreCounts[genre] ?: 0
                             AppleCard(
                                 cornerRadius = 18.dp,
@@ -1150,7 +1135,7 @@ fun LibraryScreen(
                                 )
                             }
                         }
-                        items(playlists, key = { it.id }) { pl ->
+                        items(playlists, key = { it.id }, contentType = { "playlist_card" }) { pl ->
                             AppleCard(
                                 cornerRadius = 18.dp,
                                 onClick = { selectedPlaylistId = pl.id },
@@ -1291,7 +1276,7 @@ fun LibraryScreen(
                     }
 
                     LibraryTabOption.FAVORITES -> {
-                        items(favorites, key = { "fav_${it.id}" }) { track ->
+                        items(favorites, key = { "fav_${it.id}" }, contentType = { "track_row" }) { track ->
                             TrackRowItem(
                                 track = track,
                                 isCurrent = playback.currentTrack?.id == track.id,
@@ -1308,7 +1293,7 @@ fun LibraryScreen(
                     }
 
                     LibraryTabOption.DOWNLOADED -> {
-                        items(downloaded, key = { "dl_${it.id}" }) { track ->
+                        items(downloaded, key = { "dl_${it.id}" }, contentType = { "track_row" }) { track ->
                             TrackRowItem(
                                 track = track,
                                 isCurrent = playback.currentTrack?.id == track.id,
@@ -1325,7 +1310,7 @@ fun LibraryScreen(
                     }
 
                     LibraryTabOption.RECENT -> {
-                        items(recent, key = { "rec_${it.id}" }) { track ->
+                        items(recent, key = { "rec_${it.id}" }, contentType = { "track_row" }) { track ->
                             TrackRowItem(
                                 track = track,
                                 isCurrent = playback.currentTrack?.id == track.id,

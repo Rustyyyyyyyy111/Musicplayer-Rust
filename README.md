@@ -113,7 +113,8 @@ All versions below are verified against `gradle/libs.versions.toml` and `app/bui
 | **YouTube** | NewPipeExtractor (`com.github.TeamNewPipe:NewPipeExtractor` via JitPack) | `v0.27.0` |
 | **Networking & Images** | OkHttp (`okhttp`), Coil (`coil-compose`), Palette (`palette-ktx`) | OkHttp `4.10.0` / Coil `2.7.0` / Palette `1.0.0` |
 | **Testing** | JUnit4, Robolectric, AndroidX Compose UI Test, Coroutines Test | JUnit `4.13.2` / Robolectric `4.16.1` |
-| **Native Rust Core** | Rust crate (`rust-core`, `musicplayer_core`), Direct JNI + `DirectByteBuffer`, `sha2`, `unicode-normalization` | Rust `2021` / `jni 0.21` (`arm64-v8a`, Kotlin fallback) |
+| **Native Rust Core** | Rust crate (`rust-core`, `musicplayer_core`), Symphonia `0.5`, AAudio/OpenSL ES (`android_audio_out.c`), `MediaCodecPcmBridge`, Direct JNI + `DirectByteBuffer`, `sha2`, `unicode-normalization` | Rust `2021` / `jni 0.21` (`arm64-v8a`, Kotlin fallback + `PlaybackEngineMode` toggle) |
+| **Performance** | AndroidX Profile Installer + startup/hot-path `baseline-prof.txt` | `profileinstaller 1.4.1` |
 
 See also: [`ARCHITECTURE.md`](ARCHITECTURE.md), [`RUST_MIGRATION.md`](RUST_MIGRATION.md), and [`PERFORMANCE_BENCHMARKS.md`](PERFORMANCE_BENCHMARKS.md).
 
@@ -186,7 +187,7 @@ flowchart TB
 ```text
 .
 ├── .env.example                                   # Telegram API credential keys template
-├── .github/workflows/main.yml                     # GitHub Actions APK build workflow
+├── .github/workflows/build-apk.yml                # GitHub Actions Rust + APK build workflow
 ├── build.gradle.kts                               # Root Gradle plugins
 ├── gradle.properties                              # JVM heap, parallel, nonTransitiveRClass, config cache
 ├── gradle/libs.versions.toml                      # Centralized dependency & plugin catalog
@@ -332,7 +333,7 @@ Without Rust/NDK installed locally, `./gradlew :app:assembleDebug` and `:app:tes
 ## 10. Installation & Build Instructions
 
 ### Prerequisites
-- **JDK 17** (required by `compileOptions` in `app/build.gradle.kts` and `.github/workflows/main.yml`)
+- **JDK 17** (required by `compileOptions` in `app/build.gradle.kts` and `.github/workflows/build-apk.yml`)
 - **Android SDK Platform 36** (`compileSdk` 36, minor API level 1) & Android Build-Tools
 - **Gradle 9.3.1** (defined in `gradle/wrapper/gradle-wrapper.properties`)
 - **Device / Emulator ABI**: Physical **ARM64 (`arm64-v8a`)** device recommended if testing Telegram TDLib; `x86_64` / `armeabi-v7a` builds install and run Offline + YouTube features without native TDLib support.
@@ -379,7 +380,7 @@ gradle :app:assembleRelease
 - **Secrets Gradle Plugin (`com.google.android.libraries.mapsplatform.secrets-gradle-plugin`)**: Reads `.env` if present, falling back cleanly to `.env.example` (`TELEGRAM_API_ID=0`, `TELEGRAM_API_HASH=YOUR_TELEGRAM_API_HASH`) into `BuildConfig`.
 - **In-App Credential Entry**: When `BuildConfig` contains placeholder defaults, `TelegramAuthScreen` prompts the user to save `API ID` and `API Hash` directly into `SecureCredentialStore`.
 - **Proxy Configuration**: Configurable in `Settings -> Proxy mạng` (`DIRECT`, `HTTP`, `SOCKS5`, host, port, optional username/password stored encrypted in `SecureCredentialStore`), and applied across OkHttp API/lyrics/download requests and ExoPlayer `OkHttpDataSource` HTTP streaming.
-- **CI Workflow (`.github/workflows/main.yml`)**: Runs on JDK 17, seeds `.env` from `.env.example` when absent, generates `debug.keystore` if absent, builds `./gradlew :app:assembleDebug -Pksp.incremental=false --no-daemon --stacktrace`, and uploads `app-debug.apk`.
+- **CI Workflow (`.github/workflows/build-apk.yml`)**: Single consolidated workflow running on `push` (`main`) and `workflow_dispatch` with JDK 17, Rust `aarch64-linux-android` + `cargo-ndk 3.5.4`, Android NDK (`27.3.13750724` / `27.2.12479018`), `cargo test`, `.env` & `debug.keystore` seeding, `./gradlew :app:assembleDebug -PrequireRustNative=true -Pksp.incremental=false --no-daemon --no-configuration-cache --stacktrace`, non-blocking `:app:testDebugUnitTest`, and `app-debug` artifact upload.
 
 ---
 

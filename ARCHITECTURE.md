@@ -1,12 +1,13 @@
-# Music Player — Hybrid Kotlin + Rust Architecture
+# Music Player — Rust-First Hybrid Kotlin + Rust Architecture
 
 ## 1. Architectural Principles
 
-**Music Player** (`com.laughing.musicplayer`) uses a **Kotlin-first Android architecture backed by a targeted Rust performance core (`rust-core`)**:
+**Music Player** (`com.laughing.musicplayer`) uses a **Kotlin + Rust hybrid architecture** preserving 100% of existing features while expanding Rust across the audio engine, DSP, lyrics, library query/filtering, duplicate detection, and Smart Mix:
 
-1. **Android Owns the Platform & Playback Lifecycle**: Jetpack Compose (M3), Navigation Compose, Media3 / ExoPlayer (`playerA` / `playerB`), `MusicLibraryService`, Room (schema v6), Preferences DataStore, WorkManager, TDLib (`arm64-v8a`), NewPipeExtractor, MediaStore/SAF, Cast, and Glance Widgets remain 100% Kotlin.
-2. **Rust Owns Hot-Path Compute & DSP**: Deterministic, allocation-sensitive audio DSP and batch library-intelligence kernels live in `rust-core/` (`libmusicplayer_core.so`, `arm64-v8a`), invoked over **Direct JNI + `DirectByteBuffer`** and compact little-endian binary wire buffers.
-3. **Graceful Kotlin Runtime Fallback**: `RustCoreBridge` isolates all JNI loading and native handles. If `libmusicplayer_core.so` is absent (e.g., JVM unit/Robolectric tests, non-ARM64 emulators, or local builds without NDK), every offloaded module transparently executes its pure-Kotlin implementation with identical domain semantics.
+1. **Android Owns Platform Integration & UI**: Jetpack Compose (M3), Navigation Compose, `MusicLibraryService` (`MediaLibraryService`), Room (schema v6), Preferences DataStore, WorkManager, TDLib (`arm64-v8a`), NewPipeExtractor, MediaStore/SAF, Cast, and Glance Widgets remain Kotlin.
+2. **Coexisting Audio Engines (`PlaybackEngineMode`)**: Users can switch in *Cài đặt > Nhạc và phát lại > Động cơ phát nhạc* between **`EXOPLAYER`** (default until Rust engine is verified on device) and **`RUST_ENGINE`** (`RustAudioEngineController` + `RustMedia3PlayerAdapter`). Both engines feed the same `MediaLibrarySession` and preserve `DualPlayerCrossfadeController`'s `activePlayer: ExoPlayer` and `onActivePlayerChanged` contracts.
+3. **Oboe-Compatible Native Output & Hybrid Codecs**: `rust-core/native/android_audio_out.c` targets **AAudio** (API 27+) via dynamic `dlopen("libaaudio.so")` with **OpenSL ES** fallback (`minSdk = 24`). Pure-Rust **Symphonia `0.5`** decodes `WAV`, `MP3`, `FLAC`, `OGG`, `Vorbis`, `AAC`, `ISOMP4`, and `PCM`; Android **`MediaCodecPcmBridge`** supplies PCM16 frames over `DirectByteBuffer` for Opus/WebM/HE-AAC/ALAC/APE or any stream Symphonia rejects.
+4. **Graceful Kotlin Runtime Fallback**: `RustCoreBridge` isolates all JNI loading and native handles. If `libmusicplayer_core.so` is absent (JVM tests, non-ARM64 emulators, or builds without NDK), every call transparently routes to its Kotlin equivalent.
 
 ---
 
@@ -15,34 +16,41 @@
 ```mermaid
 flowchart LR
     subgraph KOTLIN["Kotlin / Android Runtime"]
-        UI["Compose UI + MusicPlayerViewModel + Glance"]
-        DPC["DualPlayerCrossfadeController (playerA / playerB)"]
+        UI["Compose UI (Offloaded StateFlows + contentType) + Glance"]
+        DPC["DualPlayerCrossfadeController (EXOPLAYER default | RUST_ENGINE toggle)"]
+        RMA["RustMedia3PlayerAdapter (SimpleBasePlayer) + RustStreamFeeder"]
+        MC["MediaCodecPcmBridge (Opus/WebM/HE-AAC fallback)"]
         EQK["BiquadEqAudioProcessor (eqProcessorA / eqProcessorB)"]
-        DUP["DuplicateDetector"]
-        MIX["AiSmartMixEngine + YouTube Discovery"]
+        COREK["DuplicateDetector / AiSmartMixEngine / LyricsEngine / ReplayGainExtractor"]
         BRIDGE["RustCoreBridge + RustBridgePayloads"]
     end
 
     subgraph JNI["Direct JNI + Zero/Minimal-Copy Boundary"]
-        DBUF["DirectByteBuffer (PCM16 in-place)"]
+        DBUF["DirectByteBuffer (PCM16 in-place & MediaCodec push)"]
         BIN["Compact Little-Endian ByteArray Wire"]
     end
 
     subgraph RUST["rust-core (libmusicplayer_core.so · arm64-v8a)"]
         JNI_RS["bridge/jni_bridge.rs (catch_unwind guard)"]
-        EQ_RS["audio/eq.rs (Handle Registry + 10-band DF-I Biquad + Soft Clip)"]
-        DUP_RS["library/ (Vietnamese NFD + SHA-256 + Duplicate Clustering)"]
-        MIX_RS["smart_mix/scoring.rs (Affinity, Skip Penalty, Interleave Plan)"]
+        ENG_RS["audio/engine.rs + deck/mixer/crossfade/gapless/resampler/limiter"]
+        DEC_RS["audio/codecs/symphonia_decoder.rs + dsp/replay_gain.rs + eq.rs"]
+        OUT_C["native/android_audio_out.c (AAudio + OpenSL ES)"]
+        LIB_RS["library/ (NFD, SHA-256, duplicate, query, metadata) + lyrics/ + smart_mix/"]
     end
 
     UI --> DPC
     DPC --> EQK
-    EQK -- "DirectByteBuffer (when native loaded)" --> DBUF --> JNI_RS --> EQ_RS
-    DUP -- "Binary request/response" --> BIN --> JNI_RS --> DUP_RS
-    MIX -- "Local library plan" --> BIN --> JNI_RS --> MIX_RS
+    DPC --> RMA --> BRIDGE
+    RMA --> MC --> DBUF
+    EQK --> DBUF
+    COREK --> BIN
+    DBUF --> JNI_RS
+    BIN --> JNI_RS
+    JNI_RS --> ENG_RS --> DEC_RS
+    ENG_RS --> OUT_C
+    JNI_RS --> LIB_RS
     EQK -. "Fallback" .-> EQK
-    DUP -. "Fallback" .-> DUP
-    MIX -. "Fallback" .-> MIX
+    COREK -. "Fallback" .-> COREK
 ```
 
 ---
@@ -51,21 +59,19 @@ flowchart LR
 
 | Layer | Owner | Modules |
 | :--- | :--- | :--- |
-| **UI, Themes & Widgets** | Kotlin | `ui/screens/*`, `ui/components/*`, `ui/theme/*`, `widget/*` |
-| **State & DI** | Kotlin | `MusicPlayerApplication.AppContainer`, `MusicPlayerViewModel` |
-| **Playback Engine & Session** | Kotlin (Media3) | `DualPlayerCrossfadeController`, `MusicLibraryService`, `CastPlaybackCoordinator`, `VoicePlaybackResolver` |
-| **Audio DSP Kernel** | **Rust (`audio/eq.rs`) + Kotlin Fallback** | `BiquadEqAudioProcessor` (independent A/B handles, PCM16 DirectByteBuffer) |
-| **Library Duplicate & Hashing** | **Rust (`library/*`) + Kotlin Fallback** | `DuplicateDetector.findDuplicates`, `DuplicateDetector.computeSha256` |
-| **Smart Mix Scoring & Planning** | **Rust (`smart_mix/scoring.rs`) + Kotlin Fallback** | `AiSmartMixEngine` (local ranking in Rust; YouTube online discovery remains in Kotlin) |
-| **Networking, Sources & Storage** | Kotlin | `Telegram*` (TDLib), `YouTube*` (NewPipe + OkHttp), `OfflineMusicRepository`, `AudioTagEditor`, `LyricsEngine`, `CacheManager`, Room v6 |
+| **UI, Themes & Startup** | Kotlin + Baseline Profile | `ui/screens/*`, `ui/components/*`, `ui/theme/*`, `widget/*`, `baseline-prof.txt`, `androidx.profileinstaller:1.4.1` |
+| **State & Offloaded Filtering** | Kotlin (`Dispatchers.Default`) | `MusicPlayerApplication.AppContainer`, `MusicPlayerViewModel` (`librarySourceTracks`, `libraryLocalFilteredTracks`, drill-down & `currentResolvedTrack` StateFlows) |
+| **Playback Coordination** | Kotlin (Media3) | `DualPlayerCrossfadeController`, `RustMedia3PlayerAdapter`, `RustStreamFeeder`, `MusicLibraryService`, `CastPlaybackCoordinator`, `VoicePlaybackResolver` |
+| **Native Audio Engine & Output** | **Rust + C11 (`android_audio_out.c`)** | `rust-core/src/audio/*` (Symphonia `0.5`, ring buffer, resampler, gapless, crossfade, mixer, limiter, EQ, ReplayGain) + AAudio/OpenSL ES |
+| **Codec Fallback** | Kotlin (`MediaCodec`) | `MediaCodecPcmBridge` (feeds PCM16 via `DirectByteBuffer` when `STATE_NEEDS_EXTERNAL_CODEC` or container requires it) |
+| **Library, Lyrics & Intelligence** | **Rust + Kotlin Fallback** | `DuplicateDetector`, `AiSmartMixEngine`, `LyricsEngine.parseLrc`, `ReplayGainExtractor.analyzeFile`, `MusicPlayerViewModel.queryTracksWithRustFallback` |
+| **Networking, Sources & Storage** | Kotlin | `Telegram*` (TDLib), `YouTube*` (NewPipe + OkHttp), `OfflineMusicRepository`, `AudioTagEditor`, `CacheManager`, Room v6 |
 
 ---
 
-## 4. Threading & Lifecycle Guarantees
+## 4. Threading, Compose Performance & Safety Guarantees
 
-- **Initialization (`AppContainer.onFirstFrameRendered`)**: `RustCoreBridge.ensureInitialized(activityLogger)` runs asynchronously on `Dispatchers.IO` after the first frame so cold start and splash rendering are never blocked.
-- **Audio Thread (`BiquadEqAudioProcessor`)**:
-  - `playerA` and `playerB` each own a separate `BiquadEqAudioProcessor` instance and therefore a distinct `nativeHandle` in Rust's `Mutex<HashMap<i64, Arc<Mutex<BiquadEqProcessorCore>>>>` registry.
-  - Per-buffer `process_pcm16_le_in_place` allocates **zero heap memory** on the Rust side, operating directly on Media3's `DirectByteBuffer`.
-  - Handles are released deterministically via `onReset()` and `DualPlayerCrossfadeController.release()` (`releaseNative()`).
-- **Panic Safety (`jni_bridge.rs`)**: Every JNI export is wrapped in `std::panic::catch_unwind` and returns sentinel failure values (`false`, `-1`, `null`) rather than unwinding across FFI/aborting the ART process; Kotlin treats any sentinel failure by dropping seamlessly into the Kotlin fallback path.
+- **Initialization**: `RustCoreBridge.ensureInitialized(activityLogger)` runs asynchronously on `Dispatchers.IO` after the first frame so cold start is never blocked.
+- **Compose Optimizations**: `@Immutable` domain models, `LazyColumn` `key` + `contentType` hints across `LibraryScreen`, `NowPlayingSheet`, `SearchScreen`, and `ListenNowScreen`, offloaded `Dispatchers.Default` filtering in `MusicPlayerViewModel`, `decodeSizePx = 160` artwork decoding in `TrackRowItem`, and startup/hot-path rules in `app/src/main/baseline-prof.txt`.
+- **Audio & Panic Safety**: Every JNI export in `jni_bridge.rs` wraps execution in `std::panic::catch_unwind` and returns sentinel failure values so Rust never unwinds across FFI or crashes the ART process.
+
