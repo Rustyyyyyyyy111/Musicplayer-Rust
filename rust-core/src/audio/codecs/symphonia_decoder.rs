@@ -1,3 +1,4 @@
+use std::fmt;
 use std::io::ErrorKind;
 
 use symphonia::core::audio::SampleBuffer;
@@ -20,10 +21,20 @@ pub struct SymphoniaStreamInfo {
     pub codec_type: CodecType,
 }
 
-#[derive(Debug)]
 pub enum CodecOpenOutcome {
     Ready(Box<SymphoniaDeckDecoder>),
     NeedsExternalFallback(String),
+}
+
+impl fmt::Debug for CodecOpenOutcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CodecOpenOutcome::Ready(decoder) => f.debug_tuple("Ready").field(decoder).finish(),
+            CodecOpenOutcome::NeedsExternalFallback(reason) => {
+                f.debug_tuple("NeedsExternalFallback").field(reason).finish()
+            }
+        }
+    }
 }
 
 pub enum DecodePacketResult {
@@ -45,6 +56,16 @@ pub struct SymphoniaDeckDecoder {
     last_ch: usize,
     info: SymphoniaStreamInfo,
     is_seekable: bool,
+}
+
+impl fmt::Debug for SymphoniaDeckDecoder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SymphoniaDeckDecoder")
+            .field("track_id", &self.track_id)
+            .field("info", &self.info)
+            .field("is_seekable", &self.is_seekable)
+            .finish_non_exhaustive()
+    }
 }
 
 impl SymphoniaDeckDecoder {

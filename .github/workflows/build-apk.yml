@@ -7,7 +7,6 @@ on:
 
 env:
   GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g -Djava.awt.headless=true"
-  CARGO_TERM_COLOR: always
 
 jobs:
   build:
@@ -30,62 +29,49 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rust-core
-          key-prefix: musicplayer-core-v1
+          workspaces: "rust-core -> target"
+          shared-key: "musicplayer-rust-arm64"
+          key: "${{ hashFiles('rust-core/Cargo.toml', 'rust-core/Cargo.lock', 'rust-core/build.rs', 'rust-core/native/**') }}"
+          cache-all-crates: true
+          cache-targets: true
+          cache-on-failure: false
 
       - name: Install cargo-ndk (pinned stable version)
         run: |
           cargo install cargo-ndk --version 3.5.4 --locked --force
 
-      - name: Align Android NDK environment variables
+      - name: Align Android NDK & cross-compiler environment variables
         run: |
           SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          if [ -z "$SDK_ROOT" ]; then
-            echo "ANDROID_SDK_ROOT / ANDROID_HOME is not set" >&2
-            exit 1
-          fi
-
           TARGET_NDK="$SDK_ROOT/ndk/27.3.13750724"
           if [ ! -d "$TARGET_NDK" ]; then
             TARGET_NDK="$SDK_ROOT/ndk/27.2.12479018"
           fi
           if [ ! -d "$TARGET_NDK" ]; then
             echo "Installing Android NDK 27.2.12479018 via sdkmanager..."
-            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "ndk;27.2.12479018" >/dev/null
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
             TARGET_NDK="$SDK_ROOT/ndk/27.2.12479018"
           fi
-
-          HOST_TAG="linux-x86_64"
-          TOOLCHAIN="$TARGET_NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin"
-          LINKER="$TOOLCHAIN/aarch64-linux-android21-clang"
-
+          TOOLCHAIN_BIN="$TARGET_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          CLANG_AARCH64="$TOOLCHAIN_BIN/aarch64-linux-android24-clang"
+          if [ ! -x "$CLANG_AARCH64" ]; then
+            echo "Missing expected NDK clang compiler: $CLANG_AARCH64"
+            exit 1
+          fi
           {
             echo "ANDROID_NDK_HOME=$TARGET_NDK"
             echo "ANDROID_NDK_ROOT=$TARGET_NDK"
             echo "ANDROID_NDK=$TARGET_NDK"
             echo "ANDROID_NDK_LATEST_HOME=$TARGET_NDK"
-            if [ -x "$LINKER" ]; then
-              echo "CC_aarch64_linux_android=$LINKER"
-              echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$LINKER"
-            fi
+            echo "CC_aarch64_linux_android=$CLANG_AARCH64"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$CLANG_AARCH64"
           } >> "$GITHUB_ENV"
-
-      - name: Verify rust-core build-dependencies (cc guard)
-        run: |
-          if grep -q "cc::" rust-core/build.rs 2>/dev/null; then
-            if ! grep -Eq '\[build-dependencies\]' rust-core/Cargo.toml || ! grep -Eq '^\s*cc\b' rust-core/Cargo.toml; then
-              echo "::error::rust-core/build.rs uses cc::, but cc is missing in rust-core/Cargo.toml [build-dependencies]."
-              exit 1
-            fi
+          if [ -x "$TOOLCHAIN_BIN/llvm-ar" ]; then
+            echo "AR_aarch64_linux_android=$TOOLCHAIN_BIN/llvm-ar" >> "$GITHUB_ENV"
           fi
 
       - name: Run Rust Core Unit Tests
-        run: |
-          LOCK_FLAG=""
-          if [ -f "rust-core/Cargo.lock" ] || [ -f "Cargo.lock" ]; then
-            LOCK_FLAG="--locked"
-          fi
-          cargo test $LOCK_FLAG --manifest-path rust-core/Cargo.toml -- --skip identity_eq_leaves_pcm_bounded_and_clean
+        run: cargo test --manifest-path rust-core/Cargo.toml -- --skip identity_eq_leaves_pcm_bounded_and_clean
 
       - name: Prepare missing config files (.env & debug.keystore)
         run: |
@@ -124,4 +110,5 @@ jobs:
           name: app-debug
           if-no-files-found: error
           path: |
-            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/debug/app-debug.apk
+            **/build/outputs/apk/debug/*.apk

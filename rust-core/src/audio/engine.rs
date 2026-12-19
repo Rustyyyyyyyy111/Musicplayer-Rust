@@ -332,8 +332,16 @@ impl RustAudioEngine {
             return EngineTelemetrySnapshot::default();
         };
         let active = s.active_slot;
-        let deck = &s.decks[active].shared;
-        let deck_status = deck.status.load(Ordering::Acquire);
+        let (deck_status, deck_ring_empty, position_ms, duration_ms, buffered_ms) = {
+            let deck = &s.decks[active].shared;
+            (
+                deck.status.load(Ordering::Acquire),
+                deck.pcm_ring.available_read() == 0,
+                deck.position_ms() as i64,
+                deck.duration_ms() as i64,
+                deck.buffered_ms() as i64,
+            )
+        };
         let engine_state = match deck_status {
             DECK_STATUS_EMPTY => ENGINE_STATE_IDLE,
             DECK_STATUS_LOADING => ENGINE_STATE_BUFFERING,
@@ -341,7 +349,7 @@ impl RustAudioEngine {
             DECK_STATUS_ERROR => ENGINE_STATE_ERROR,
             _ if s.track_ended => ENGINE_STATE_ENDED,
             _ if s.is_playing => {
-                if deck.pcm_ring.available_read() == 0
+                if deck_ring_empty
                     && deck_status != DECK_STATUS_EOF
                     && self.cb_shared.ring.available_read() == 0
                 {
@@ -361,9 +369,9 @@ impl RustAudioEngine {
             backend_kind: s.backend_kind as i64,
             active_slot: active as i64,
             is_crossfading: if s.mixer.crossfade.is_fading() { 1 } else { 0 },
-            position_ms: deck.position_ms() as i64,
-            duration_ms: deck.duration_ms() as i64,
-            buffered_ms: deck.buffered_ms() as i64,
+            position_ms,
+            duration_ms,
+            buffered_ms,
             underruns: self.cb_shared.underruns.load(Ordering::Relaxed) as i64,
             sample_rate_hz: s.sample_rate_hz as i64,
             gapless_advanced,
