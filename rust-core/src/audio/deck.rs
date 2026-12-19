@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -19,6 +19,13 @@ pub const DECK_STATUS_NEEDS_EXTERNAL_CODEC: i32 = 3;
 pub const DECK_STATUS_EOF: i32 = 4;
 pub const DECK_STATUS_ERROR: i32 = 5;
 
+pub const DECK_ERROR_NONE: i32 = 0;
+pub const DECK_ERROR_FILE_OPEN: i32 = 1;
+pub const DECK_ERROR_PROBE_UNSUPPORTED: i32 = 2;
+pub const DECK_ERROR_SEEK_UNSUPPORTED: i32 = 4;
+pub const DECK_ERROR_SEEK_FAILED: i32 = 5;
+pub const DECK_ERROR_THREAD_SPAWN: i32 = 7;
+
 const DECK_RING_SAMPLES: usize = 65_536; // ~341ms @ 48kHz stereo
 
 pub struct DeckSharedState {
@@ -32,6 +39,10 @@ pub struct DeckSharedState {
     pub base_seek_ms: AtomicU64,
     pub eof_reached: AtomicBool,
     pub stop_requested: AtomicBool,
+    pub seek_supported: AtomicBool,
+    pub seek_seq_applied: AtomicU64,
+    pub last_error_code: AtomicI32,
+    pub load_generation: AtomicU64,
     pub seek_request_ms: AtomicI64Flag,
     pub eq_dirty: AtomicBool,
     pub eq_settings: Mutex<EqSettings>,
@@ -43,25 +54,35 @@ pub struct DeckSharedState {
 }
 
 pub struct AtomicI64Flag {
-    val: std::sync::atomic::AtomicI64,
+    val: AtomicI64,
+    seq: AtomicU64,
 }
 
 impl AtomicI64Flag {
     pub fn none() -> Self {
         Self {
-            val: std::sync::atomic::AtomicI64::new(-1),
+            val: AtomicI64::new(-1),
+            seq: AtomicU64::new(0),
         }
     }
-    pub fn set(&self, ms: u64) {
+
+    pub fn set(&self, ms: u64) -> u64 {
+        let next_seq = self.seq.fetch_add(1, Ordering::AcqRel) + 1;
         self.val.store(ms as i64, Ordering::Release);
+        next_seq
     }
-    pub fn take(&self) -> Option<u64> {
+
+    pub fn take(&self) -> Option<(u64, u64)> {
         let prev = self.val.swap(-1, Ordering::AcqRel);
         if prev >= 0 {
-            Some(prev as u64)
+            Some((prev as u64, self.seq.load(Ordering::Acquire)))
         } else {
             None
         }
+    }
+
+    pub fn has_pending(&self) -> bool {
+        self.val.load(Ordering::Acquire) >= 0
     }
 }
 
@@ -96,6 +117,10 @@ impl DeckSharedState {
             base_seek_ms: AtomicU64::new(0),
             eof_reached: AtomicBool::new(false),
             stop_requested: AtomicBool::new(false),
+            seek_supported: AtomicBool::new(false),
+            seek_seq_applied: AtomicU64::new(0),
+            last_error_code: AtomicI32::new(DECK_ERROR_NONE),
+            load_generation: AtomicU64::new(0),
             seek_request_ms: AtomicI64Flag::none(),
             eq_dirty: AtomicBool::new(false),
             eq_settings: Mutex::new(EqSettings::default()),
@@ -170,7 +195,9 @@ impl AudioDeck {
         self.shared.eq_dirty.store(true, Ordering::Release);
     }
 
-    pub fn reset(&mut self) {
+    /// Signals cancellation and detaches the worker thread handle so callers holding
+    /// an outer mutex (such as `EngineCoreState`) can drop the lock before calling `.join()`.
+    pub fn cancel_and_take_worker(&mut self) -> Option<JoinHandle<()>> {
         self.shared.stop_requested.store(true, Ordering::Release);
         if let Ok(guard) = self.shared.stream_buffer.lock() {
             if let Some(ref buf) = *guard {
@@ -182,31 +209,48 @@ impl AudioDeck {
                 feed.close();
             }
         }
-        if let Some(handle) = self.worker.take() {
-            let _ = handle.join();
-        }
+        self.worker.take()
+    }
+
+    /// Clears buffers and resets deck metadata after the prior worker thread has exited.
+    pub fn finish_reset(&mut self) {
         if let Ok(mut guard) = self.shared.stream_buffer.lock() {
             *guard = None;
         }
         if let Ok(mut guard) = self.shared.external_pcm.lock() {
             *guard = None;
         }
+        if let Ok(mut err) = self.shared.last_error.lock() {
+            *err = None;
+        }
         self.shared.pcm_ring.clear();
         self.shared.stop_requested.store(false, Ordering::Release);
         self.shared.eof_reached.store(false, Ordering::Release);
+        self.shared.seek_supported.store(false, Ordering::Release);
         self.shared.decoded_frames.store(0, Ordering::Release);
         self.shared.played_frames.store(0, Ordering::Release);
         self.shared.base_seek_ms.store(0, Ordering::Release);
         self.shared.duration_ms.store(0, Ordering::Release);
+        self.shared.last_error_code.store(DECK_ERROR_NONE, Ordering::Release);
         self.shared.status.store(DECK_STATUS_EMPTY, Ordering::Release);
     }
 
-    pub fn load(&mut self, input: DeckOpenInput) {
-        self.reset();
+    pub fn reset(&mut self) {
+        if let Some(handle) = self.cancel_and_take_worker() {
+            let _ = handle.join();
+        }
+        self.finish_reset();
+    }
+
+    /// Starts a new decode worker assuming any previous worker has already been cancelled & joined.
+    pub fn start_load(&mut self, input: DeckOpenInput) {
+        self.finish_reset();
+        let gen = self.shared.load_generation.fetch_add(1, Ordering::AcqRel) + 1;
         self.shared.status.store(DECK_STATUS_LOADING, Ordering::Release);
 
         match &input {
             DeckOpenInput::LocalFile { known_duration_ms, .. } => {
+                self.shared.seek_supported.store(true, Ordering::Release);
                 self.shared.duration_ms.store(*known_duration_ms, Ordering::Release);
             }
             DeckOpenInput::Stream {
@@ -218,6 +262,7 @@ impl AudioDeck {
                 if let Ok(mut guard) = self.shared.stream_buffer.lock() {
                     *guard = Some(buf);
                 }
+                self.shared.seek_supported.store(false, Ordering::Release);
                 self.shared.duration_ms.store(*known_duration_ms, Ordering::Release);
             }
             DeckOpenInput::ExternalPcm {
@@ -229,6 +274,7 @@ impl AudioDeck {
                 if let Ok(mut guard) = self.shared.external_pcm.lock() {
                     *guard = Some(feed);
                 }
+                self.shared.seek_supported.store(false, Ordering::Release);
                 self.shared.duration_ms.store(*known_duration_ms, Ordering::Release);
             }
         }
@@ -236,22 +282,33 @@ impl AudioDeck {
         let shared = Arc::clone(&self.shared);
         if let Ok(handle) = thread::Builder::new()
             .name("mp-rust-deck".to_string())
-            .spawn(move || deck_decode_loop(shared, input))
+            .spawn(move || deck_decode_loop(shared, input, gen))
         {
             self.worker = Some(handle);
         } else {
+            self.shared
+                .last_error_code
+                .store(DECK_ERROR_THREAD_SPAWN, Ordering::Release);
             self.shared.status.store(DECK_STATUS_ERROR, Ordering::Release);
         }
     }
 
+    pub fn load(&mut self, input: DeckOpenInput) {
+        self.reset();
+        self.start_load(input);
+    }
+
     pub fn append_stream_bytes(&self, bytes: &[u8]) -> bool {
-        if let Ok(guard) = self.shared.stream_buffer.lock() {
-            if let Some(ref buf) = *guard {
-                buf.append_bytes(bytes);
-                return true;
-            }
+        let buf = self
+            .shared
+            .stream_buffer
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone());
+        match buf {
+            Some(stream) => stream.append_bytes(bytes),
+            None => false,
         }
-        false
     }
 
     pub fn finish_stream(&self) -> bool {
@@ -267,8 +324,7 @@ impl AudioDeck {
     pub fn push_external_pcm16(&self, pcm_bytes: &[u8]) -> bool {
         if let Ok(guard) = self.shared.external_pcm.lock() {
             if let Some(ref feed) = *guard {
-                feed.push_pcm16_le(pcm_bytes);
-                return true;
+                return feed.push_pcm16_le(pcm_bytes);
             }
         }
         false
@@ -291,6 +347,8 @@ impl AudioDeck {
                 self.shared.base_seek_ms.store(base_pos_ms, Ordering::Release);
                 self.shared.played_frames.store(0, Ordering::Release);
                 self.shared.eof_reached.store(false, Ordering::Release);
+                self.shared.last_error_code.store(DECK_ERROR_NONE, Ordering::Release);
+                self.shared.seek_seq_applied.fetch_add(1, Ordering::AcqRel);
                 feed.reconfigure(sample_rate_hz, channels);
             }
         }
@@ -307,16 +365,26 @@ impl Drop for AudioDeck {
     }
 }
 
-fn deck_decode_loop(shared: Arc<DeckSharedState>, input: DeckOpenInput) {
+fn is_stale_generation(shared: &DeckSharedState, gen: u64) -> bool {
+    shared.stop_requested.load(Ordering::Acquire)
+        || shared.load_generation.load(Ordering::Acquire) != gen
+}
+
+fn deck_decode_loop(shared: Arc<DeckSharedState>, input: DeckOpenInput, gen: u64) {
     let mut decoder = match input {
         DeckOpenInput::LocalFile { path, ext_hint, .. } => {
             let file = match File::open(&path) {
                 Ok(f) => f,
                 Err(err) => {
-                    if let Ok(mut e) = shared.last_error.lock() {
-                        *e = Some(format!("Failed to open file: {err}"));
+                    if !is_stale_generation(&shared, gen) {
+                        if let Ok(mut e) = shared.last_error.lock() {
+                            *e = Some(format!("Failed to open file: {err}"));
+                        }
+                        shared
+                            .last_error_code
+                            .store(DECK_ERROR_FILE_OPEN, Ordering::Release);
+                        shared.status.store(DECK_STATUS_ERROR, Ordering::Release);
                     }
-                    shared.status.store(DECK_STATUS_ERROR, Ordering::Release);
                     return;
                 }
             };
@@ -324,12 +392,17 @@ fn deck_decode_loop(shared: Arc<DeckSharedState>, input: DeckOpenInput) {
             {
                 Ok(dec) => dec,
                 Err(reason) => {
-                    if let Ok(mut e) = shared.last_error.lock() {
-                        *e = Some(reason);
+                    if !is_stale_generation(&shared, gen) {
+                        if let Ok(mut e) = shared.last_error.lock() {
+                            *e = Some(reason);
+                        }
+                        shared
+                            .last_error_code
+                            .store(DECK_ERROR_PROBE_UNSUPPORTED, Ordering::Release);
+                        shared
+                            .status
+                            .store(DECK_STATUS_NEEDS_EXTERNAL_CODEC, Ordering::Release);
                     }
-                    shared
-                        .status
-                        .store(DECK_STATUS_NEEDS_EXTERNAL_CODEC, Ordering::Release);
                     return;
                 }
             }
@@ -341,7 +414,9 @@ fn deck_decode_loop(shared: Arc<DeckSharedState>, input: DeckOpenInput) {
                 .ok()
                 .and_then(|g| g.clone());
             let Some(buf) = stream_buf else {
-                shared.status.store(DECK_STATUS_ERROR, Ordering::Release);
+                if !is_stale_generation(&shared, gen) {
+                    shared.status.store(DECK_STATUS_ERROR, Ordering::Release);
+                }
                 return;
             };
             match DeckDecoder::open_symphonia(
@@ -350,12 +425,17 @@ fn deck_decode_loop(shared: Arc<DeckSharedState>, input: DeckOpenInput) {
             ) {
                 Ok(dec) => dec,
                 Err(reason) => {
-                    if let Ok(mut e) = shared.last_error.lock() {
-                        *e = Some(reason);
+                    if !is_stale_generation(&shared, gen) {
+                        if let Ok(mut e) = shared.last_error.lock() {
+                            *e = Some(reason);
+                        }
+                        shared
+                            .last_error_code
+                            .store(DECK_ERROR_PROBE_UNSUPPORTED, Ordering::Release);
+                        shared
+                            .status
+                            .store(DECK_STATUS_NEEDS_EXTERNAL_CODEC, Ordering::Release);
                     }
-                    shared
-                        .status
-                        .store(DECK_STATUS_NEEDS_EXTERNAL_CODEC, Ordering::Release);
                     return;
                 }
             }
@@ -363,12 +443,23 @@ fn deck_decode_loop(shared: Arc<DeckSharedState>, input: DeckOpenInput) {
         DeckOpenInput::ExternalPcm { .. } => {
             let feed = shared.external_pcm.lock().ok().and_then(|g| g.clone());
             let Some(f) = feed else {
-                shared.status.store(DECK_STATUS_ERROR, Ordering::Release);
+                if !is_stale_generation(&shared, gen) {
+                    shared.status.store(DECK_STATUS_ERROR, Ordering::Release);
+                }
                 return;
             };
             DeckDecoder::from_external(f)
         }
     };
+
+    if is_stale_generation(&shared, gen) {
+        return;
+    }
+
+    let is_external = matches!(decoder, DeckDecoder::ExternalPcm(_));
+    shared
+        .seek_supported
+        .store(decoder.is_seekable(), Ordering::Release);
 
     if let Some(dur) = decoder.duration_ms() {
         if dur > 0 {
@@ -392,8 +483,8 @@ fn deck_decode_loop(shared: Arc<DeckSharedState>, input: DeckOpenInput) {
     let mut raw_stereo = Vec::with_capacity(8192);
     let mut resampled = Vec::with_capacity(8192);
 
-    while !shared.stop_requested.load(Ordering::Acquire) {
-        if let Some(seek_ms) = shared.seek_request_ms.take() {
+    while !is_stale_generation(&shared, gen) {
+        if let Some((seek_ms, seq)) = shared.seek_request_ms.take() {
             match decoder.seek_ms(seek_ms) {
                 Ok(actual_ms) => {
                     shared.pcm_ring.clear();
@@ -402,10 +493,24 @@ fn deck_decode_loop(shared: Arc<DeckSharedState>, input: DeckOpenInput) {
                     shared.base_seek_ms.store(actual_ms, Ordering::Release);
                     shared.played_frames.store(0, Ordering::Release);
                     shared.eof_reached.store(false, Ordering::Release);
+                    shared.last_error_code.store(DECK_ERROR_NONE, Ordering::Release);
+                    shared.seek_seq_applied.store(seq, Ordering::Release);
                     shared.status.store(DECK_STATUS_READY, Ordering::Release);
                 }
-                Err(_) => {
-                    // External PCM seeks are handled by Kotlin MediaCodec bridge via configure_external_pcm.
+                Err(msg) => {
+                    // External PCM seeks are fulfilled by Kotlin MediaCodec bridge via configure_external_pcm.
+                    if !is_external {
+                        let code = if decoder.is_seekable() {
+                            DECK_ERROR_SEEK_FAILED
+                        } else {
+                            DECK_ERROR_SEEK_UNSUPPORTED
+                        };
+                        if let Ok(mut e) = shared.last_error.lock() {
+                            *e = Some(msg);
+                        }
+                        shared.last_error_code.store(code, Ordering::Release);
+                        // Preserve current playback position — NEVER reset base_seek_ms to 0.
+                    }
                 }
             }
         }
@@ -423,7 +528,6 @@ fn deck_decode_loop(shared: Arc<DeckSharedState>, input: DeckOpenInput) {
             eq.configure(out_sr as i32, 2);
         }
 
-        // Wait briefly while ring has enough data (~200ms) so decode does not spin
         if shared.pcm_ring.available_write() < 4096 {
             thread::sleep(Duration::from_millis(6));
             continue;
@@ -461,8 +565,8 @@ fn deck_decode_loop(shared: Arc<DeckSharedState>, input: DeckOpenInput) {
                 eq.process_f32_stereo_in_place(&mut resampled);
 
                 let mut offset = 0usize;
-                while offset < resampled.len() && !shared.stop_requested.load(Ordering::Acquire) {
-                    if shared.seek_request_ms.val.load(Ordering::Acquire) >= 0 {
+                while offset < resampled.len() && !is_stale_generation(&shared, gen) {
+                    if shared.seek_request_ms.has_pending() {
                         break;
                     }
                     let pushed = shared.pcm_ring.push_slice(&resampled[offset..]);
@@ -476,24 +580,53 @@ fn deck_decode_loop(shared: Arc<DeckSharedState>, input: DeckOpenInput) {
                     .fetch_add((resampled.len() / 2) as u64, Ordering::Relaxed);
             }
             DecodePacketResult::EndOfStream => {
-                shared.eof_reached.store(true, Ordering::Release);
-                shared.status.store(DECK_STATUS_EOF, Ordering::Release);
-                while !shared.stop_requested.load(Ordering::Acquire) {
-                    if shared.seek_request_ms.val.load(Ordering::Acquire) >= 0 {
-                        break;
+                if !is_stale_generation(&shared, gen) {
+                    shared.eof_reached.store(true, Ordering::Release);
+                    shared.status.store(DECK_STATUS_EOF, Ordering::Release);
+                    while !is_stale_generation(&shared, gen) {
+                        if shared.seek_request_ms.has_pending() {
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(12));
                     }
-                    thread::sleep(Duration::from_millis(12));
                 }
             }
             DecodePacketResult::NeedsExternalFallback(reason) => {
-                if let Ok(mut e) = shared.last_error.lock() {
-                    *e = Some(reason);
+                if !is_stale_generation(&shared, gen) {
+                    if let Ok(mut e) = shared.last_error.lock() {
+                        *e = Some(reason);
+                    }
+                    shared
+                        .last_error_code
+                        .store(DECK_ERROR_PROBE_UNSUPPORTED, Ordering::Release);
+                    shared
+                        .status
+                        .store(DECK_STATUS_NEEDS_EXTERNAL_CODEC, Ordering::Release);
                 }
-                shared
-                    .status
-                    .store(DECK_STATUS_NEEDS_EXTERNAL_CODEC, Ordering::Release);
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancel_and_take_worker_allows_lock_free_join_and_reset() {
+        let mut deck = AudioDeck::new(48_000);
+        deck.start_load(DeckOpenInput::Stream {
+            ext_hint: "mp3".to_string(),
+            total_bytes: None,
+            known_duration_ms: 10_000,
+        });
+        let worker = deck.cancel_and_take_worker();
+        if let Some(h) = worker {
+            h.join().unwrap();
+        }
+        deck.finish_reset();
+        assert_eq!(deck.shared.status.load(Ordering::Acquire), DECK_STATUS_EMPTY);
+        assert_eq!(deck.shared.last_error_code.load(Ordering::Acquire), DECK_ERROR_NONE);
     }
 }

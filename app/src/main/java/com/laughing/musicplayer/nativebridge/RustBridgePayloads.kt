@@ -36,7 +36,10 @@ internal data class RustEngineSnapshot(
     val bufferedMs: Long = 0L,
     val underruns: Long = 0L,
     val sampleRateHz: Int = 48_000,
-    val gaplessAdvancedCount: Int = 0
+    val gaplessAdvancedCount: Int = 0,
+    val seekSupported: Boolean = false,
+    val lastErrorCode: Int = 0,
+    val seekSeqApplied: Long = 0L
 ) {
     val backendLabel: String
         get() = when (backendKind) {
@@ -56,8 +59,18 @@ internal data class RustEngineSnapshot(
         const val STATE_ERROR = 6
         const val STATE_NEEDS_EXTERNAL_CODEC = 7
 
+        const val ERROR_NONE = 0
+        const val ERROR_FILE_OPEN = 1
+        const val ERROR_PROBE_UNSUPPORTED = 2
+        const val ERROR_SEEK_UNSUPPORTED = 4
+        const val ERROR_SEEK_FAILED = 5
+        const val ERROR_THREAD_SPAWN = 7
+
+        const val WIRE_FIELD_COUNT = 13
+
         fun fromLongArray(raw: LongArray): RustEngineSnapshot {
             if (raw.size < 10) return RustEngineSnapshot()
+            val hasExtended = raw.size >= WIRE_FIELD_COUNT
             return RustEngineSnapshot(
                 engineState = raw[0].toInt(),
                 backendKind = raw[1].toInt(),
@@ -68,7 +81,10 @@ internal data class RustEngineSnapshot(
                 bufferedMs = raw[6].coerceAtLeast(0L),
                 underruns = raw[7].coerceAtLeast(0L),
                 sampleRateHz = raw[8].toInt().coerceAtLeast(8000),
-                gaplessAdvancedCount = raw[9].toInt().coerceAtLeast(0)
+                gaplessAdvancedCount = raw[9].toInt().coerceAtLeast(0),
+                seekSupported = if (hasExtended) raw[10] != 0L else false,
+                lastErrorCode = if (hasExtended) raw[11].toInt() else 0,
+                seekSeqApplied = if (hasExtended) raw[12].coerceAtLeast(0L) else 0L
             )
         }
     }

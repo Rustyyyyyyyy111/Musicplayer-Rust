@@ -16,16 +16,18 @@ import com.laughing.musicplayer.nativebridge.RustCoreBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import okhttp3.Request
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Streams raw encoded audio bytes (`http`/`https`, `tg://`, `content://`) into the Rust
- * decoder ring via a single reusable [ByteBuffer.allocateDirect] per active slot.
+ * decoder sliding-window buffer via a single reusable [ByteBuffer.allocateDirect] per slot.
+ *
+ * Uses [OkHttpRangeStreamReader] for HTTP/YouTube Music streams so proxy auth, session cookies,
+ * connection pooling, `ttfb_ms` telemetry, `seekSupported` probing, and instant socket cancel work uniformly.
  */
 @UnstableApi
 class RustStreamFeeder(
@@ -38,8 +40,10 @@ class RustStreamFeeder(
     private val scope: CoroutineScope
 ) {
     private class FeederTask(
+        val sessionId: Long,
         val job: Job,
-        val cancelled: AtomicBoolean = AtomicBoolean(false)
+        val cancelled: AtomicBoolean = AtomicBoolean(false),
+        val activeReader: AtomicReference<OkHttpRangeStreamReader?> = AtomicReference(null)
     )
 
     private val slotTasks = arrayOfNulls<FeederTask>(2)
@@ -48,16 +52,23 @@ class RustStreamFeeder(
     fun startFeedingSlot(
         engineHandle: Long,
         slot: Int,
+        sessionId: Long,
         uri: String,
         extHint: String,
         knownDurationMs: Long,
         makeActive: Boolean,
+        startByteOffset: Long = 0L,
+        onMetadata: ((RangeStreamMetadata) -> Unit)? = null,
+        onFirstBytes: ((firstChunkElapsedMs: Long) -> Unit)? = null,
         onStreamError: (Throwable) -> Unit
     ) {
         val safeSlot = slot.coerceIn(0, 1)
         cancelSlot(safeSlot)
 
         val cancelled = AtomicBoolean(false)
+        val activeReaderRef = AtomicReference<OkHttpRangeStreamReader?>(null)
+        val startedAtMs = System.currentTimeMillis()
+
         val job = scope.launch(Dispatchers.IO) {
             try {
                 when {
@@ -69,7 +80,12 @@ class RustStreamFeeder(
                             extHint = extHint,
                             knownDurationMs = knownDurationMs,
                             makeActive = makeActive,
-                            cancelled = cancelled
+                            startByteOffset = startByteOffset,
+                            startedAtMs = startedAtMs,
+                            cancelled = cancelled,
+                            activeReaderRef = activeReaderRef,
+                            onMetadata = onMetadata,
+                            onFirstBytes = onFirstBytes
                         )
                     }
                     uri.startsWith("tg://") -> {
@@ -80,7 +96,9 @@ class RustStreamFeeder(
                             extHint = extHint,
                             knownDurationMs = knownDurationMs,
                             makeActive = makeActive,
-                            cancelled = cancelled
+                            startedAtMs = startedAtMs,
+                            cancelled = cancelled,
+                            onFirstBytes = onFirstBytes
                         )
                     }
                     uri.startsWith("content://") -> {
@@ -91,7 +109,9 @@ class RustStreamFeeder(
                             extHint = extHint,
                             knownDurationMs = knownDurationMs,
                             makeActive = makeActive,
-                            cancelled = cancelled
+                            startedAtMs = startedAtMs,
+                            cancelled = cancelled,
+                            onFirstBytes = onFirstBytes
                         )
                     }
                     else -> {
@@ -100,14 +120,21 @@ class RustStreamFeeder(
                 }
             } catch (err: Throwable) {
                 if (!cancelled.get()) {
-                    logger.log("RUST_STREAM", "WARN", "Lỗi cấp luồng Rust deck $safeSlot: ${err.message}")
+                    logger.log("RUST_STREAM", "WARN", "Lỗi cấp luồng Rust deck $safeSlot (session=$sessionId): ${err.message}")
                     onStreamError(err)
                 }
+            } finally {
+                activeReaderRef.getAndSet(null)?.close()
             }
         }
 
         synchronized(lock) {
-            slotTasks[safeSlot] = FeederTask(job = job, cancelled = cancelled)
+            slotTasks[safeSlot] = FeederTask(
+                sessionId = sessionId,
+                job = job,
+                cancelled = cancelled,
+                activeReader = activeReaderRef
+            )
         }
     }
 
@@ -118,58 +145,77 @@ class RustStreamFeeder(
         extHint: String,
         knownDurationMs: Long,
         makeActive: Boolean,
-        cancelled: AtomicBoolean
+        startByteOffset: Long,
+        startedAtMs: Long,
+        cancelled: AtomicBoolean,
+        activeReaderRef: AtomicReference<OkHttpRangeStreamReader?>,
+        onMetadata: ((RangeStreamMetadata) -> Unit)?,
+        onFirstBytes: ((Long) -> Unit)?
     ) {
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", YouTubeSessionCookieManager.DEFAULT_USER_AGENT)
-            .build()
-        val call = proxyManager.getStreamHttpClient().newCall(request)
-        call.execute().use { response ->
-            if (!response.isSuccessful) {
-                throw RetryableYouTubeExtractionException(
-                    kind = when (response.code) {
-                        403, 410 -> PlaybackErrorKind.EXPIRED_URL
-                        404 -> PlaybackErrorKind.HTTP_NOT_FOUND
-                        429 -> PlaybackErrorKind.RATE_LIMITED
-                        else -> PlaybackErrorKind.UNKNOWN
-                    },
-                    httpCode = response.code,
-                    message = "HTTP ${response.code} khi tải luồng phát cho Rust engine"
-                )
-            }
-            val body = response.body ?: throw IOException("Empty HTTP body")
-            val contentLength = body.contentLength().takeIf { it > 0L } ?: -1L
-            if (!RustCoreBridge.engineLoadStream(
-                    handle = engineHandle,
-                    slot = slot,
-                    extHint = extHint,
-                    totalBytes = contentLength,
-                    knownDurationMs = knownDurationMs,
-                    makeActive = makeActive
-                )
-            ) {
-                throw IOException("Không thể mở Rust stream slot $slot")
-            }
+        val reader = OkHttpRangeStreamReader(
+            httpClient = proxyManager.getStreamHttpClient(),
+            url = url,
+            headers = mapOf("User-Agent" to YouTubeSessionCookieManager.DEFAULT_USER_AGENT),
+            onMetadata = onMetadata
+        )
+        activeReaderRef.set(reader)
 
-            val directBuf = ByteBuffer.allocateDirect(STREAM_CHUNK_BYTES)
-            val byteBuf = ByteArray(STREAM_CHUNK_BYTES)
-            body.byteStream().use { input ->
-                while (!cancelled.get()) {
-                    val read = input.read(byteBuf)
-                    if (read < 0) break
-                    if (read == 0) continue
-                    directBuf.clear()
-                    directBuf.put(byteBuf, 0, read)
-                    directBuf.flip()
-                    if (!RustCoreBridge.engineAppendStreamDirect(engineHandle, slot, directBuf, 0, read)) {
-                        break
-                    }
-                }
+        val meta = try {
+            reader.open(startByteOffset.coerceAtLeast(0L))
+        } catch (err: RangeStreamHttpException) {
+            throw RetryableYouTubeExtractionException(
+                kind = when (err.httpStatus) {
+                    403, 410 -> PlaybackErrorKind.EXPIRED_URL
+                    404 -> PlaybackErrorKind.HTTP_NOT_FOUND
+                    429 -> PlaybackErrorKind.RATE_LIMITED
+                    else -> PlaybackErrorKind.UNKNOWN
+                },
+                httpCode = err.httpStatus,
+                message = "HTTP ${err.httpStatus} khi tải luồng phát cho Rust engine"
+            )
+        }
+
+        logger.log(
+            "RUST_STREAM",
+            "INFO",
+            "HTTP Range opened slot=$slot status=${meta.httpStatus} ttfb_ms=${meta.ttfbMs} totalBytes=${meta.totalLength} seek_supported=${meta.seekSupported}"
+        )
+
+        if (cancelled.get()) return
+
+        if (!RustCoreBridge.engineLoadStream(
+                handle = engineHandle,
+                slot = slot,
+                extHint = extHint,
+                totalBytes = meta.totalLength,
+                knownDurationMs = knownDurationMs,
+                makeActive = makeActive
+            )
+        ) {
+            throw IOException("Không thể mở Rust stream slot $slot")
+        }
+
+        val directBuf = ByteBuffer.allocateDirect(STREAM_CHUNK_BYTES)
+        val byteBuf = ByteArray(STREAM_CHUNK_BYTES)
+        var firstChunkReported = false
+        while (!cancelled.get()) {
+            val read = reader.readNext(byteBuf, 0, byteBuf.size)
+            if (read < 0) break
+            if (read == 0) continue
+            if (!firstChunkReported) {
+                firstChunkReported = true
+                val elapsed = (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L)
+                onFirstBytes?.invoke(elapsed)
             }
-            if (!cancelled.get()) {
-                RustCoreBridge.engineFinishStream(engineHandle, slot)
+            directBuf.clear()
+            directBuf.put(byteBuf, 0, read)
+            directBuf.flip()
+            if (!RustCoreBridge.engineAppendStreamDirect(engineHandle, slot, directBuf, 0, read)) {
+                break
             }
+        }
+        if (!cancelled.get()) {
+            RustCoreBridge.engineFinishStream(engineHandle, slot)
         }
     }
 
@@ -180,7 +226,9 @@ class RustStreamFeeder(
         extHint: String,
         knownDurationMs: Long,
         makeActive: Boolean,
-        cancelled: AtomicBoolean
+        startedAtMs: Long,
+        cancelled: AtomicBoolean,
+        onFirstBytes: ((Long) -> Unit)?
     ) {
         val ds = TelegramAudioDataSource(
             core = telegramCore,
@@ -204,10 +252,15 @@ class RustStreamFeeder(
             }
             val directBuf = ByteBuffer.allocateDirect(STREAM_CHUNK_BYTES)
             val byteBuf = ByteArray(STREAM_CHUNK_BYTES)
+            var firstChunkReported = false
             while (!cancelled.get()) {
                 val read = ds.read(byteBuf, 0, byteBuf.size)
                 if (read == C.RESULT_END_OF_INPUT) break
                 if (read <= 0) continue
+                if (!firstChunkReported) {
+                    firstChunkReported = true
+                    onFirstBytes?.invoke((System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L))
+                }
                 directBuf.clear()
                 directBuf.put(byteBuf, 0, read)
                 directBuf.flip()
@@ -230,7 +283,9 @@ class RustStreamFeeder(
         extHint: String,
         knownDurationMs: Long,
         makeActive: Boolean,
-        cancelled: AtomicBoolean
+        startedAtMs: Long,
+        cancelled: AtomicBoolean,
+        onFirstBytes: ((Long) -> Unit)?
     ) {
         val parsed = Uri.parse(uri)
         val totalLen = runCatching {
@@ -253,11 +308,16 @@ class RustStreamFeeder(
             ?: throw IOException("Không thể mở InputStream từ $uri")
         val directBuf = ByteBuffer.allocateDirect(STREAM_CHUNK_BYTES)
         val byteBuf = ByteArray(STREAM_CHUNK_BYTES)
+        var firstChunkReported = false
         input.use { stream ->
             while (!cancelled.get()) {
                 val read = stream.read(byteBuf)
                 if (read < 0) break
                 if (read == 0) continue
+                if (!firstChunkReported) {
+                    firstChunkReported = true
+                    onFirstBytes?.invoke((System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L))
+                }
                 directBuf.clear()
                 directBuf.put(byteBuf, 0, read)
                 directBuf.flip()
@@ -279,6 +339,7 @@ class RustStreamFeeder(
             prev
         }
         old?.cancelled?.set(true)
+        old?.activeReader?.getAndSet(null)?.cancel()
         old?.job?.cancel()
     }
 

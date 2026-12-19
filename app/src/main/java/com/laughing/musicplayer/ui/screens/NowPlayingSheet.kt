@@ -507,6 +507,7 @@ fun NowPlayingSheet(
                     NowPlayingSeekBar(
                         track = track,
                         fallbackDurationMs = playback.durationMs,
+                        seekSupported = playback.seekSupported,
                         progressFlow = viewModel.playbackProgress,
                         onSeekTo = { pos -> viewModel.seekTo(pos) }
                     )
@@ -995,28 +996,43 @@ private fun NowPlayingLyricsBody(
 private fun NowPlayingSeekBar(
     track: Track,
     fallbackDurationMs: Long,
+    seekSupported: Boolean,
     progressFlow: StateFlow<PlaybackProgress>,
     onSeekTo: (Long) -> Unit
 ) {
     val progress by progressFlow.collectAsStateWithLifecycle()
     val dur = (progress.durationMs.takeIf { it > 0L } ?: fallbackDurationMs).coerceAtLeast(1L)
-    var draggingPos by remember(track.id) { mutableStateOf<Float?>(null) }
+    var draggingPos by remember(track.id, seekSupported) { mutableStateOf<Float?>(null) }
     val sliderVal = draggingPos ?: (progress.positionMs.toFloat() / dur).coerceIn(0f, 1f)
 
     Column {
         Slider(
             value = sliderVal,
-            onValueChange = { draggingPos = it },
+            enabled = seekSupported,
+            onValueChange = { if (seekSupported) draggingPos = it },
             onValueChangeFinished = {
-                draggingPos?.let { onSeekTo((it * dur).toLong()) }
+                if (seekSupported) {
+                    draggingPos?.let { onSeekTo((it * dur).toLong()) }
+                }
                 draggingPos = null
             },
             colors = SliderDefaults.colors(
                 thumbColor = Color.White,
                 activeTrackColor = Color.White,
-                inactiveTrackColor = Color.White.copy(alpha = 0.28f)
+                inactiveTrackColor = Color.White.copy(alpha = 0.28f),
+                disabledThumbColor = Color.White.copy(alpha = 0.36f),
+                disabledActiveTrackColor = Color.White.copy(alpha = 0.36f),
+                disabledInactiveTrackColor = Color.White.copy(alpha = 0.16f)
             )
         )
+        if (!seekSupported) {
+            Text(
+                text = "Luồng này không hỗ trợ tua",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.62f),
+                modifier = Modifier.padding(bottom = 2.dp)
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,

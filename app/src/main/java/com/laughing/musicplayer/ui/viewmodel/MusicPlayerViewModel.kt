@@ -583,6 +583,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     val exportLogIntentEvents: Flow<Intent> = _exportLogIntentEvents.receiveAsFlow()
 
     init {
+        container.playerController.onEngineFallbackNotice = { notice ->
+            postToast(notice)
+        }
         viewModelScope.launch {
             playbackState
                 .map { it.currentTrack }
@@ -2000,15 +2003,20 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setPlaybackEngineMode(mode: PlaybackEngineMode) = viewModelScope.launch {
+        val currentState = playbackState.value
+        if (currentState.engineSwitchInProgress) return@launch
+        if (preferences.value.playbackEngineMode == mode && currentState.activeEngineMode == mode) {
+            return@launch
+        }
         container.settingsDataStore.setPlaybackEngineMode(mode)
         postToast(
             when (mode) {
-                PlaybackEngineMode.EXOPLAYER -> "Đã chọn động cơ phát: ExoPlayer (Media3)"
+                PlaybackEngineMode.EXOPLAYER -> "Đang chuyển sang ExoPlayer (Media3)..."
                 PlaybackEngineMode.RUST_ENGINE ->
                     if (RustCoreBridge.isNativeAvailable()) {
-                        "Đã bật Rust Audio Engine (AAudio / OpenSL ES)"
+                        "Đang chuyển sang Rust Audio Engine..."
                     } else {
-                        "Đã chọn Rust Audio Engine — thiết bị đang dùng Kotlin Fallback"
+                        "Thiết bị chưa có thư viện native Rust — giữ ExoPlayer Fallback"
                     }
             }
         )

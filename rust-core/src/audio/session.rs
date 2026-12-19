@@ -19,9 +19,14 @@ pub struct EngineTelemetrySnapshot {
     pub underruns: i64,
     pub sample_rate_hz: i64,
     pub gapless_advanced: i64,
+    pub seek_supported: i64,
+    pub last_error_code: i64,
+    pub seek_seq_applied: i64,
 }
 
 impl EngineTelemetrySnapshot {
+    pub const WIRE_FIELD_COUNT: usize = 13;
+
     pub fn write_to_i64_slice(&self, out: &mut [i64]) -> usize {
         let fields = [
             self.engine_state,
@@ -34,6 +39,9 @@ impl EngineTelemetrySnapshot {
             self.underruns,
             self.sample_rate_hz,
             self.gapless_advanced,
+            self.seek_supported,
+            self.last_error_code,
+            self.seek_seq_applied,
         ];
         let n = out.len().min(fields.len());
         out[..n].copy_from_slice(&fields[..n]);

@@ -72,13 +72,11 @@ class RustMedia3PlayerAdapter(
             st.isBuffering -> Player.STATE_BUFFERING
             else -> Player.STATE_READY
         }
-        val commands = Player.Commands.Builder()
+        val canSeek = st.seekSupported && snapshotDurationMs > 0L
+        val commandsBuilder = Player.Commands.Builder()
             .addAll(
                 Player.COMMAND_PLAY_PAUSE,
                 Player.COMMAND_STOP,
-                Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
-                Player.COMMAND_SEEK_BACK,
-                Player.COMMAND_SEEK_FORWARD,
                 Player.COMMAND_SEEK_TO_PREVIOUS,
                 Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
                 Player.COMMAND_SEEK_TO_NEXT,
@@ -90,7 +88,14 @@ class RustMedia3PlayerAdapter(
                 Player.COMMAND_GET_METADATA,
                 Player.COMMAND_SET_VOLUME
             )
-            .build()
+        if (canSeek) {
+            commandsBuilder.addAll(
+                Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_BACK,
+                Player.COMMAND_SEEK_FORWARD
+            )
+        }
+        val commands = commandsBuilder.build()
 
         val repeat = when (st.repeatMode) {
             RepeatMode.OFF -> Player.REPEAT_MODE_OFF
@@ -118,7 +123,7 @@ class RustMedia3PlayerAdapter(
                 .setMediaItem(item)
                 .setMediaMetadata(item.mediaMetadata)
                 .setDurationUs(durUs)
-                .setIsSeekable(snapshotDurationMs > 0L)
+                .setIsSeekable(canSeek)
                 .build()
             builder.setPlaylist(listOf(itemData))
             builder.setCurrentMediaItemIndex(0)

@@ -549,7 +549,11 @@ fun SettingsScreen(
                                         color = colors.textPrimary
                                     )
                                     Text(
-                                        text = "Đang chạy: ${playbackState.activeEngineBackendLabel} • Lõi: ${rustBridgeStatus.backendLabel}",
+                                        text = if (playbackState.engineSwitchInProgress) {
+                                            "Đang chuyển: ${playbackState.activeEngineBackendLabel}"
+                                        } else {
+                                            "Đang chạy: ${playbackState.activeEngineBackendLabel} • Lõi: ${rustBridgeStatus.backendLabel}"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colors.textSecondary,
                                         maxLines = 2,
@@ -564,8 +568,10 @@ fun SettingsScreen(
                         ) {
                             val isExoSelected = prefs.playbackEngineMode == PlaybackEngineMode.EXOPLAYER
                             val isRustSelected = prefs.playbackEngineMode == PlaybackEngineMode.RUST_ENGINE
+                            val switching = playbackState.engineSwitchInProgress
                             FilterChip(
                                 selected = isExoSelected,
+                                enabled = !switching,
                                 onClick = { viewModel.setPlaybackEngineMode(PlaybackEngineMode.EXOPLAYER) },
                                 label = {
                                     Text(
@@ -583,6 +589,7 @@ fun SettingsScreen(
                             )
                             FilterChip(
                                 selected = isRustSelected,
+                                enabled = !switching,
                                 onClick = { viewModel.setPlaybackEngineMode(PlaybackEngineMode.RUST_ENGINE) },
                                 label = {
                                     Text(

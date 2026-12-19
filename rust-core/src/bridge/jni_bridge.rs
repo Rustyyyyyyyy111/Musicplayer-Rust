@@ -787,8 +787,8 @@ pub extern "system" fn Java_com_laughing_musicplayer_nativebridge_RustCoreBridge
             return JNI_FALSE;
         }
         let snap = engine.poll_snapshot();
-        let mut buf = [0i64; 10];
-        let written = snap.write_to_i64_slice(&mut buf[..len.min(10)]);
+        let mut buf = [0i64; 13];
+        let written = snap.write_to_i64_slice(&mut buf[..len.min(13)]);
         if env
             .set_long_array_region(&out_snapshot, 0, &buf[..written])
             .is_err()
