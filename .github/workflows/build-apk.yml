@@ -1,62 +1,68 @@
-name: Build Musicplayer-Rust APK
+name: Music Player Debug APK CI
 
 on:
   push:
     branches: [ main ]
+  pull_request:
+    branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: true
 
 env:
   GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx4g -Djava.awt.headless=true"
+  ANDROID_NDK_VERSION: "27.3.13750724"
+  CARGO_NDK_VERSION: "3.5.4"
+  RUST_TARGET: "aarch64-linux-android"
+  MIN_ANDROID_API: "24"
 
 jobs:
-  build:
+  build-debug-apk:
+    name: Build, Verify & Deliver Debug APK (arm64-v8a)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+
     steps:
-      - name: Checkout code
+      - name: 1. Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 21 (Temurin)
+      - name: 2. Set up JDK 21 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Set up Rust toolchain (aarch64-linux-android)
-        uses: dtolnay/rust-toolchain@stable
+      - name: 2b. Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
         with:
-          targets: aarch64-linux-android
+          cache-read-only: false
 
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "rust-core -> target"
-          shared-key: "musicplayer-rust-lean-arm64"
-          key: "${{ hashFiles('rust-core/Cargo.toml', 'rust-core/Cargo.lock') }}"
-          cache-all-crates: true
-          cache-targets: true
-          cache-on-failure: false
-
-      - name: Install cargo-ndk (pinned stable version)
+      - name: 3. Align Android SDK & NDK 27.3.13750724 environment
         run: |
-          cargo install cargo-ndk --version 3.5.4 --locked --force
-
-      - name: Align Android NDK & cross-compiler environment variables
-        run: |
-          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          TARGET_NDK="$SDK_ROOT/ndk/27.3.13750724"
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
+            echo "ERROR: ANDROID_SDK_ROOT / ANDROID_HOME is not set or does not exist."
+            exit 1
+          fi
+          TARGET_NDK="$SDK_ROOT/ndk/$ANDROID_NDK_VERSION"
           if [ ! -d "$TARGET_NDK" ]; then
-            TARGET_NDK="$SDK_ROOT/ndk/27.2.12479018"
+            echo "Installing Android NDK $ANDROID_NDK_VERSION via sdkmanager..."
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$ANDROID_NDK_VERSION" >/dev/null
           fi
           if [ ! -d "$TARGET_NDK" ]; then
-            echo "Installing Android NDK 27.2.12479018 via sdkmanager..."
-            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
-            TARGET_NDK="$SDK_ROOT/ndk/27.2.12479018"
+            echo "ERROR: Expected Android NDK directory missing: $TARGET_NDK"
+            exit 1
           fi
           TOOLCHAIN_BIN="$TARGET_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          CLANG_AARCH64="$TOOLCHAIN_BIN/aarch64-linux-android24-clang"
+          CLANG_AARCH64="$TOOLCHAIN_BIN/${RUST_TARGET}${MIN_ANDROID_API}-clang"
           if [ ! -x "$CLANG_AARCH64" ]; then
-            echo "Missing expected NDK clang compiler: $CLANG_AARCH64"
+            echo "ERROR: Missing expected NDK clang compiler: $CLANG_AARCH64"
             exit 1
           fi
           {
@@ -70,185 +76,180 @@ jobs:
           if [ -x "$TOOLCHAIN_BIN/llvm-ar" ]; then
             echo "AR_aarch64_linux_android=$TOOLCHAIN_BIN/llvm-ar" >> "$GITHUB_ENV"
           fi
+          echo "Configured Android NDK: $TARGET_NDK"
 
-      - name: Log Rust/NDK toolchain versions, resolve Cargo.lock & validate deps
-        id: cargo_lock
+      - name: 4. Set up Rust stable toolchain (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: 4b. Cache Cargo registry and Rust target artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust-core -> target"
+          shared-key: "musicplayer-rust-lean-arm64"
+          key: "${{ hashFiles('rust-core/Cargo.toml', 'rust-core/Cargo.lock') }}"
+          cache-all-crates: true
+          cache-targets: true
+          cache-on-failure: false
+
+      - name: 5. Verify aarch64-linux-android target and log toolchain versions
         run: |
           set -euo pipefail
           RUSTC_VER="$(rustc --version)"
           CARGO_VER="$(cargo --version)"
-          CARGO_NDK_VER="$(cargo ndk --version)"
           TARGETS="$(rustup target list --installed | tr '\n' ' ' | sed 's/ *$//')"
-          echo "=== Rust & NDK Toolchain Versions ==="
-          echo "$RUSTC_VER"
-          echo "$CARGO_VER"
-          echo "$CARGO_NDK_VER"
-          echo "Installed targets: $TARGETS"
-          echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
-
-          if [ ! -f "rust-core/Cargo.lock" ]; then
-            echo "::warning title=Missing rust-core/Cargo.lock::rust-core/Cargo.lock is not committed. Generating it in CI for validation and uploading artifact 'rust-core-cargo-lock'. Download and commit it to rust-core/Cargo.lock for reproducible builds."
-            cargo generate-lockfile --manifest-path rust-core/Cargo.toml
-            echo "generated=true" >> "$GITHUB_OUTPUT"
-            LOCK_STATUS="Generated in CI (download artifact \`rust-core-cargo-lock\` and commit)"
-          else
-            echo "Found committed rust-core/Cargo.lock."
-            echo "generated=false" >> "$GITHUB_OUTPUT"
-            LOCK_STATUS="Committed in repository"
+          echo "rustc: $RUSTC_VER"
+          echo "cargo: $CARGO_VER"
+          echo "Installed Rust targets: $TARGETS"
+          echo "ANDROID_NDK_HOME: $ANDROID_NDK_HOME"
+          if ! rustup target list --installed | grep -qx "$RUST_TARGET"; then
+            echo "ERROR: Required Rust target '$RUST_TARGET' is not installed."
+            exit 1
           fi
-
-          echo "Validating resolved Cargo dependency graph (--locked)..."
-          cargo metadata --format-version 1 --locked --manifest-path rust-core/Cargo.toml > /dev/null
-          echo "Cargo dependency resolution verified (--locked)."
-
           {
-            echo "## Phase 2 Native Verification Summary (Debug Job)"
+            echo "## Music Player Debug APK CI Summary"
             echo ""
             echo "| Check | Result |"
             echo "| --- | --- |"
             echo "| \`rustc\` | \`$RUSTC_VER\` |"
             echo "| \`cargo\` | \`$CARGO_VER\` |"
-            echo "| \`cargo-ndk\` | \`$CARGO_NDK_VER\` |"
             echo "| Rust targets | \`$TARGETS\` |"
             echo "| Android NDK | \`$(basename "$ANDROID_NDK_HOME")\` |"
-            echo "| \`rust-core/Cargo.lock\` | $LOCK_STATUS |"
-            echo "| Dependency resolution (\`--locked\`) | PASS |"
-            echo ""
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload generated rust-core/Cargo.lock artifact
-        if: steps.cargo_lock.outputs.generated == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: rust-core-cargo-lock
-          if-no-files-found: error
-          path: rust-core/Cargo.lock
-
-      - name: Run Lean Rust Core Unit Tests
-        run: cargo test --manifest-path rust-core/Cargo.toml --locked
-
-      - name: Prepare missing config files (.env & debug.keystore)
+      - name: 6. Install pinned cargo-ndk (3.5.4)
         run: |
-          if [ ! -f ".env" ] && [ -f ".env.example" ]; then
-            cp .env.example .env
+          set -euo pipefail
+          CURRENT_VER=""
+          if cargo ndk --version >/dev/null 2>&1; then
+            CURRENT_VER="$(cargo ndk --version | awk '{print $2}' || true)"
           fi
-          if [ ! -f "debug.keystore" ]; then
-            echo "Generating debug.keystore..."
-            keytool -genkey -v -keystore debug.keystore -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
+          if [ "$CURRENT_VER" != "$CARGO_NDK_VERSION" ]; then
+            cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked --force
           fi
+          CARGO_NDK_VER="$(cargo ndk --version)"
+          echo "Verified cargo-ndk: $CARGO_NDK_VER"
+          echo "| \`cargo-ndk\` | \`$CARGO_NDK_VER\` |" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build Debug APK (with Lean Native Rust arm64-v8a)
-        timeout-minutes: 25
+      - name: 7. Validate committed rust-core/Cargo.lock exists (strict)
         run: |
-          if [ ! -f "./gradlew" ]; then
-            gradle wrapper
+          set -euo pipefail
+          if [ ! -s "rust-core/Cargo.lock" ]; then
+            echo "ERROR: Committed rust-core/Cargo.lock is missing or empty."
+            echo "This workflow requires a committed Cargo.lock and will NOT silently regenerate or discard it."
+            echo "Generate rust-core/Cargo.lock with a Rust toolchain, inspect it, and commit it before running CI."
+            exit 1
           fi
-          chmod +x ./gradlew
-          ./gradlew :app:assembleDebug \
-            -PrequireRustNative=true \
-            -Pksp.incremental=false \
-            -Dorg.gradle.internal.http.connectionTimeout=120000 \
-            -Dorg.gradle.internal.http.socketTimeout=120000 \
-            --no-daemon \
-            --no-configuration-cache \
-            --stacktrace
+          echo "Found committed rust-core/Cargo.lock ($(wc -l < rust-core/Cargo.lock) lines)."
+          echo "| \`rust-core/Cargo.lock\` | Committed & verified (\`--locked\`) |" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Verify native libmusicplayer_core.so ELF, JNI exports & APK packaging (debug)
+      - name: 8. Validate Cargo dependencies and run Rust unit tests (--locked)
+        run: |
+          set -euo pipefail
+          cargo metadata --format-version 1 --locked --manifest-path rust-core/Cargo.toml > /dev/null
+          echo "Cargo dependency graph verified (--locked)."
+          cargo test --manifest-path rust-core/Cargo.toml --locked
+          echo "| Rust dependency check & unit tests | PASS (\`--locked\`) |" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 9. Compile Rust ARM64 native library (arm64-v8a, release, --locked)
+        working-directory: rust-core
+        run: |
+          set -euo pipefail
+          OUT_DIR="$GITHUB_WORKSPACE/app/build/generated/rustJniLibs"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+          cargo ndk \
+            -t arm64-v8a \
+            -p "$MIN_ANDROID_API" \
+            -o "$OUT_DIR" \
+            build --release --locked
+
+      - name: 10-12. Verify built libmusicplayer_core.so ELF64/AArch64, 14 JNI exports & jniLibs path
         run: |
           set -euo pipefail
           SO_BUILT="app/build/generated/rustJniLibs/arm64-v8a/libmusicplayer_core.so"
-          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
           READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           if [ ! -x "$READELF" ]; then
             READELF="$(command -v readelf)"
           fi
 
-          verify_so() {
-            local so_path="$1"
-            local label="$2"
-            echo "=== Verifying $label: $so_path ==="
-            test -s "$so_path"
-            ls -lh "$so_path"
-            if command -v file >/dev/null 2>&1; then
-              file "$so_path"
-            fi
-            local header
-            header="$("$READELF" -h "$so_path")"
-            echo "$header" | grep -E "Class:|Data:|Type:|Machine:"
-            grep -q "ELF64" <<< "$header" || { echo "ERROR: Not ELF64: $so_path"; exit 1; }
-            grep -q "AArch64" <<< "$header" || { echo "ERROR: Not AArch64: $so_path"; exit 1; }
-
-            echo "--- Dynamic section (SONAME / NEEDED) ---"
-            "$READELF" -d "$so_path" | grep -E "SONAME|NEEDED" || true
-
-            echo "--- Checking all 14 required JNI dynamic exports (.dynsym) ---"
-            local syms
-            syms="$("$READELF" -W --dyn-syms "$so_path")"
-            local missing=0
-            for sym in \
-              Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeGetBridgeVersion \
-              Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeInitialize \
-              Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeCreateEqProcessor \
-              Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeConfigureEqProcessor \
-              Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeFlushEqProcessor \
-              Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeUpdateEqSettings \
-              Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeProcessPcm16Direct \
-              Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeReleaseEqProcessor \
-              Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeComputeSha256File \
-              Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeFindDuplicates \
-              Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativePlanSmartMix \
-              Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeParseLrc \
-              Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeQueryTracks \
-              Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeAnalyzeAudioHeaders; do
-              if ! grep -qE "[[:space:]]${sym}([[:space:]]|$)" <<< "$syms"; then
-                echo "MISSING JNI EXPORT: $sym"
-                missing=1
-              fi
-            done
-            if [ "$missing" -ne 0 ]; then
-              exit 1
-            fi
-            echo "OK: All 14 JNI dynamic exports verified in $label."
-          }
-
-          verify_so "$SO_BUILT" "built rust-core .so"
-
-          test -s "$APK_PATH"
-          echo "=== Packaged native libs in $APK_PATH ==="
-          apk_libs="$(unzip -l "$APK_PATH" | awk '{print $4}' | grep '^lib/' || true)"
-          echo "$apk_libs"
-          grep -qx "lib/arm64-v8a/libmusicplayer_core.so" <<< "$apk_libs" || {
-            echo "ERROR: lib/arm64-v8a/libmusicplayer_core.so missing from debug APK!"
+          if [ ! -s "$SO_BUILT" ]; then
+            echo "ERROR: Expected built native library missing or empty: $SO_BUILT"
             exit 1
-          }
-          grep -qx "lib/arm64-v8a/libtdjni.so" <<< "$apk_libs" || {
-            echo "ERROR: lib/arm64-v8a/libtdjni.so missing from debug APK!"
-            exit 1
-          }
+          fi
+          ls -lh "$SO_BUILT"
+          if command -v file >/dev/null 2>&1; then
+            file "$SO_BUILT"
+          fi
 
-          TMP_DIR="$(mktemp -d)"
-          trap 'rm -rf "$TMP_DIR"' EXIT
-          unzip -q "$APK_PATH" "lib/arm64-v8a/libmusicplayer_core.so" -d "$TMP_DIR"
-          verify_so "$TMP_DIR/lib/arm64-v8a/libmusicplayer_core.so" "packaged debug APK .so"
+          header="$("$READELF" -h "$SO_BUILT")"
+          echo "$header" | grep -E "Class:|Data:|Type:|Machine:"
+          grep -q "ELF64" <<< "$header" || { echo "ERROR: Not ELF64: $SO_BUILT"; exit 1; }
+          grep -q "AArch64" <<< "$header" || { echo "ERROR: Not AArch64: $SO_BUILT"; exit 1; }
+          grep -q "DYN" <<< "$header" || { echo "ERROR: Not shared object (ET_DYN): $SO_BUILT"; exit 1; }
+
+          dynamic="$("$READELF" -d "$SO_BUILT")"
+          echo "--- Dynamic section (SONAME / NEEDED) ---"
+          grep -E "SONAME|NEEDED" <<< "$dynamic" || true
+          if grep -qE "libc\.so\.6|ld-linux|libstdc\+\+\.so" <<< "$dynamic"; then
+            echo "ERROR: Built .so depends on desktop glibc/host library!"
+            exit 1
+          fi
+
+          syms="$("$READELF" -W --dyn-syms "$SO_BUILT")"
+          missing=0
+          for sym in \
+            Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeGetBridgeVersion \
+            Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeInitialize \
+            Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeCreateEqProcessor \
+            Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeConfigureEqProcessor \
+            Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeFlushEqProcessor \
+            Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeUpdateEqSettings \
+            Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeProcessPcm16Direct \
+            Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeReleaseEqProcessor \
+            Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeComputeSha256File \
+            Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeFindDuplicates \
+            Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativePlanSmartMix \
+            Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeParseLrc \
+            Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeQueryTracks \
+            Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeAnalyzeAudioHeaders; do
+            if ! grep -qE "[[:space:]]${sym}([[:space:]]|$)" <<< "$syms"; then
+              echo "MISSING JNI EXPORT: $sym"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
 
           BUILT_SIZE="$(stat -c%s "$SO_BUILT")"
-          PACKAGED_SIZE="$(stat -c%s "$TMP_DIR/lib/arm64-v8a/libmusicplayer_core.so")"
-          APK_SIZE="$(stat -c%s "$APK_PATH")"
-          NEEDED_LIBS="$("$READELF" -d "$TMP_DIR/lib/arm64-v8a/libmusicplayer_core.so" | grep 'NEEDED' | sed -E 's/.*\[(.*)\]/\1/' | tr '\n' ' ' | sed 's/ *$//' || true)"
-          {
-            echo "### Native Library & Debug APK Verification"
-            echo ""
-            echo "| Check | Result |"
-            echo "| --- | --- |"
-            echo "| Built \`libmusicplayer_core.so\` | ELF64 AArch64, ${BUILT_SIZE} bytes, 14/14 \`.dynsym\` JNI exports |"
-            echo "| Packaged debug APK \`.so\` | ELF64 AArch64, ${PACKAGED_SIZE} bytes, 14/14 \`.dynsym\` JNI exports |"
-            echo "| \`NEEDED\` shared libraries | \`${NEEDED_LIBS:-none}\` |"
-            echo "| \`lib/arm64-v8a/libtdjni.so\` | Present |"
-            echo "| \`app-debug.apk\` size | ${APK_SIZE} bytes |"
-            echo ""
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "OK: Built libmusicplayer_core.so verified (${BUILT_SIZE} bytes, ELF64 AArch64 DYN, 14/14 .dynsym JNI exports)."
+          echo "| Built \`libmusicplayer_core.so\` | ELF64 AArch64 DYN, ${BUILT_SIZE} bytes, 14/14 \`.dynsym\` JNI exports |" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Run Android Unit Tests
+      - name: Prepare Gradle wrapper, .env and debug.keystore
+        run: |
+          set -euo pipefail
+          if [ ! -f ".env" ] && [ -f ".env.example" ]; then
+            cp .env.example .env
+          fi
+          if [ ! -f "debug.keystore" ]; then
+            keytool -genkey -v \
+              -keystore debug.keystore \
+              -alias androiddebugkey \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass android \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          if [ ! -f "./gradlew" ]; then
+            gradle wrapper
+          fi
+          chmod +x ./gradlew
+
+      - name: 13. Run Android unit tests (testDebugUnitTest)
         id: unit_tests
         timeout-minutes: 20
         run: |
@@ -262,7 +263,7 @@ jobs:
         run: |
           python3 - <<'EOF'
           import glob, xml.etree.ElementTree as ET
-          files = glob.glob("app/build/test-results/testDebugUnitTest/*.xml")
+          files = sorted(glob.glob("app/build/test-results/testDebugUnitTest/*.xml"))
           found = False
           for path in files:
               tree = ET.parse(path)
@@ -295,10 +296,7 @@ jobs:
           summary = os.environ.get("GITHUB_STEP_SUMMARY")
           if summary:
               with open(summary, "a", encoding="utf-8") as out:
-                  out.write("### Android Unit Tests (`testDebugUnitTest`)\n\n")
-                  out.write("| Suites | Tests | Failures | Errors | Skipped |\n")
-                  out.write("| ---: | ---: | ---: | ---: | ---: |\n")
-                  out.write(f"| {len(files)} | {t} | {f} | {e} | {s} |\n\n")
+                  out.write(f"| Android unit tests | {len(files)} suites, {t} tests, {f} failures, {e} errors, {s} skipped |\n")
           print(f"Android Unit Tests: {len(files)} suites, {t} tests, {f} failures, {e} errors, {s} skipped")
           EOF
 
@@ -307,154 +305,65 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: unit-test-report-debug
+          retention-days: 14
           if-no-files-found: ignore
-          path: app/build/reports/tests/testDebugUnitTest/
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
 
-      - name: Run Android Lint (upload report)
-        continue-on-error: true
+      - name: 14. Compile Debug Kotlin
+        run: |
+          ./gradlew :app:compileDebugKotlin \
+            --no-daemon \
+            --no-configuration-cache
+
+      - name: 15. Compile Release Kotlin
+        run: |
+          ./gradlew :app:compileReleaseKotlin \
+            --no-daemon \
+            --no-configuration-cache
+
+      - name: 16. Run Android Lint (fail on errors, allow warnings)
         run: |
           ./gradlew :app:lintDebug \
             --no-daemon \
             --no-configuration-cache
+
+      - name: Write Android Lint summary
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import os, xml.etree.ElementTree as ET
+          path = "app/build/reports/lint-results-debug.xml"
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if not os.path.exists(path):
+              print("Lint XML report not found.")
+          else:
+              issues = ET.parse(path).getroot().findall("issue")
+              err = sum(1 for i in issues if i.attrib.get("severity") in ("Error", "Fatal"))
+              warn = sum(1 for i in issues if i.attrib.get("severity") == "Warning")
+              info = sum(1 for i in issues if i.attrib.get("severity") == "Information")
+              if summary:
+                  with open(summary, "a", encoding="utf-8") as out:
+                      out.write(f"| Android Lint (\`lintDebug\`) | {err} errors, {warn} warnings, {info} info |\n")
+              print(f"Android Lint: {err} errors, {warn} warnings, {info} info")
+          EOF
 
       - name: Upload Lint Report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: lint-report-debug
+          retention-days: 14
           if-no-files-found: ignore
-          path: app/build/reports/lint-results-debug.html
-
-      - name: Upload app-debug APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-debug
-          if-no-files-found: error
           path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            **/build/outputs/apk/debug/*.apk
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
 
-  build-release-signed:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' }}
-    steps:
-      - name: Check signing secrets availability
-        id: check
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Skipping signed release APK: KEYSTORE_BASE64/STORE_PASSWORD/KEY_PASSWORD secrets not configured."
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            {
-              echo "## Signed Release APK Verification"
-              echo ""
-              echo "- Status: **SKIPPED** (repository signing secrets \`KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, \`KEY_PASSWORD\` are not configured)."
-              echo ""
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - name: Checkout code
-        if: steps.check.outputs.enabled == 'true'
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 21 (Temurin)
-        if: steps.check.outputs.enabled == 'true'
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-
-      - name: Set up Rust toolchain (aarch64-linux-android)
-        if: steps.check.outputs.enabled == 'true'
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-
-      - name: Cache Rust build artifacts
-        if: steps.check.outputs.enabled == 'true'
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "rust-core -> target"
-          shared-key: "musicplayer-rust-lean-arm64"
-          key: "${{ hashFiles('rust-core/Cargo.toml', 'rust-core/Cargo.lock') }}"
-          cache-all-crates: true
-          cache-targets: true
-          cache-on-failure: false
-
-      - name: Install cargo-ndk (pinned stable version)
-        if: steps.check.outputs.enabled == 'true'
-        run: cargo install cargo-ndk --version 3.5.4 --locked --force
-
-      - name: Align Android NDK & cross-compiler environment variables
-        if: steps.check.outputs.enabled == 'true'
-        run: |
-          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          TARGET_NDK="$SDK_ROOT/ndk/27.3.13750724"
-          if [ ! -d "$TARGET_NDK" ]; then
-            TARGET_NDK="$SDK_ROOT/ndk/27.2.12479018"
-          fi
-          if [ ! -d "$TARGET_NDK" ]; then
-            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
-            TARGET_NDK="$SDK_ROOT/ndk/27.2.12479018"
-          fi
-          TOOLCHAIN_BIN="$TARGET_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          CLANG_AARCH64="$TOOLCHAIN_BIN/aarch64-linux-android24-clang"
-          {
-            echo "ANDROID_NDK_HOME=$TARGET_NDK"
-            echo "ANDROID_NDK_ROOT=$TARGET_NDK"
-            echo "ANDROID_NDK=$TARGET_NDK"
-            echo "ANDROID_NDK_LATEST_HOME=$TARGET_NDK"
-            echo "CC_aarch64_linux_android=$CLANG_AARCH64"
-            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$CLANG_AARCH64"
-          } >> "$GITHUB_ENV"
-          if [ -x "$TOOLCHAIN_BIN/llvm-ar" ]; then
-            echo "AR_aarch64_linux_android=$TOOLCHAIN_BIN/llvm-ar" >> "$GITHUB_ENV"
-          fi
-
-      - name: Log Rust/NDK toolchain versions, resolve Cargo.lock & validate deps (release)
-        if: steps.check.outputs.enabled == 'true'
-        run: |
-          set -euo pipefail
-          rustc --version
-          cargo --version
-          cargo ndk --version
-          echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
-          if [ ! -f "rust-core/Cargo.lock" ]; then
-            echo "::warning title=Missing rust-core/Cargo.lock::Release build is generating rust-core/Cargo.lock in CI; download artifact 'rust-core-cargo-lock' from the debug job and commit it for reproducible builds."
-            cargo generate-lockfile --manifest-path rust-core/Cargo.toml
-          fi
-          cargo metadata --format-version 1 --locked --manifest-path rust-core/Cargo.toml > /dev/null
-
-      - name: Decode release keystore & prepare .env
-        if: steps.check.outputs.enabled == 'true'
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: |
-          if [ ! -f ".env" ] && [ -f ".env.example" ]; then
-            cp .env.example .env
-          fi
-          echo "$KEYSTORE_BASE64" | base64 --decode > "${GITHUB_WORKSPACE}/my-upload-key.jks"
-          echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/my-upload-key.jks" >> "$GITHUB_ENV"
-
-      - name: Build Signed Release APK (isMinifyEnabled=false)
-        if: steps.check.outputs.enabled == 'true'
+      - name: 17. Assemble Debug APK (requireRustNative=true, isMinifyEnabled=false)
         timeout-minutes: 25
-        env:
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ ! -f "./gradlew" ]; then
-            gradle wrapper
-          fi
-          chmod +x ./gradlew
-          ./gradlew :app:assembleRelease \
+          ./gradlew :app:assembleDebug \
             -PrequireRustNative=true \
             -Pksp.incremental=false \
             -Dorg.gradle.internal.http.connectionTimeout=120000 \
@@ -463,41 +372,60 @@ jobs:
             --no-configuration-cache \
             --stacktrace
 
-      - name: Verify Release APK native libs & signature
-        if: steps.check.outputs.enabled == 'true'
+      - name: 18-19. Verify packaged Debug APK native libs, ELF64/AArch64 & 14 JNI exports
         run: |
           set -euo pipefail
-          APK_PATH="app/build/outputs/apk/release/app-release.apk"
-          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
           READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           if [ ! -x "$READELF" ]; then
             READELF="$(command -v readelf)"
           fi
 
-          test -s "$APK_PATH"
-          echo "=== Packaged native libs in $APK_PATH ==="
+          if [ ! -s "$APK_PATH" ]; then
+            echo "ERROR: Debug APK missing or empty: $APK_PATH"
+            exit 1
+          fi
+
+          echo "=== Packaged native libraries in $APK_PATH ==="
           apk_libs="$(unzip -l "$APK_PATH" | awk '{print $4}' | grep '^lib/' || true)"
           echo "$apk_libs"
+
           grep -qx "lib/arm64-v8a/libmusicplayer_core.so" <<< "$apk_libs" || {
-            echo "ERROR: lib/arm64-v8a/libmusicplayer_core.so missing from release APK!"
+            echo "ERROR: lib/arm64-v8a/libmusicplayer_core.so missing from debug APK!"
             exit 1
           }
           grep -qx "lib/arm64-v8a/libtdjni.so" <<< "$apk_libs" || {
-            echo "ERROR: lib/arm64-v8a/libtdjni.so missing from release APK!"
+            echo "ERROR: lib/arm64-v8a/libtdjni.so missing from debug APK!"
             exit 1
           }
+
+          other_abi_libs="$(grep -v '^lib/arm64-v8a/' <<< "$apk_libs" || true)"
+          if [ -n "$other_abi_libs" ]; then
+            echo "ERROR: Unexpected non-arm64-v8a native libraries found in APK:"
+            echo "$other_abi_libs"
+            exit 1
+          fi
 
           TMP_DIR="$(mktemp -d)"
           trap 'rm -rf "$TMP_DIR"' EXIT
           unzip -q "$APK_PATH" "lib/arm64-v8a/libmusicplayer_core.so" -d "$TMP_DIR"
-          SO_PATH="$TMP_DIR/lib/arm64-v8a/libmusicplayer_core.so"
-          header="$("$READELF" -h "$SO_PATH")"
+          SO_PACKAGED="$TMP_DIR/lib/arm64-v8a/libmusicplayer_core.so"
+
+          header="$("$READELF" -h "$SO_PACKAGED")"
           echo "$header" | grep -E "Class:|Data:|Type:|Machine:"
-          grep -q "ELF64" <<< "$header" && grep -q "AArch64" <<< "$header" || {
-            echo "ERROR: Packaged release libmusicplayer_core.so is not ELF64 AArch64!"
+          grep -q "ELF64" <<< "$header" || { echo "ERROR: Packaged .so is not ELF64"; exit 1; }
+          grep -q "AArch64" <<< "$header" || { echo "ERROR: Packaged .so is not AArch64"; exit 1; }
+          grep -q "DYN" <<< "$header" || { echo "ERROR: Packaged .so is not ET_DYN"; exit 1; }
+
+          dynamic="$("$READELF" -d "$SO_PACKAGED")"
+          echo "--- Packaged .so dynamic section (SONAME / NEEDED) ---"
+          grep -E "SONAME|NEEDED" <<< "$dynamic" || true
+          if grep -qE "libc\.so\.6|ld-linux|libstdc\+\+\.so" <<< "$dynamic"; then
+            echo "ERROR: Packaged .so depends on desktop glibc/host library!"
             exit 1
-          }
-          syms="$("$READELF" -W --dyn-syms "$SO_PATH")"
+          fi
+
+          syms="$("$READELF" -W --dyn-syms "$SO_PACKAGED")"
           missing=0
           for sym in \
             Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeGetBridgeVersion \
@@ -515,49 +443,36 @@ jobs:
             Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeQueryTracks \
             Java_com_laughing_musicplayer_nativebridge_RustCoreBridge_nativeAnalyzeAudioHeaders; do
             if ! grep -qE "[[:space:]]${sym}([[:space:]]|$)" <<< "$syms"; then
-              echo "MISSING JNI EXPORT IN RELEASE APK: $sym"
+              echo "MISSING JNI EXPORT IN PACKAGED APK: $sym"
               missing=1
             fi
           done
           if [ "$missing" -ne 0 ]; then
             exit 1
           fi
-          echo "OK: Release APK libmusicplayer_core.so ELF64 AArch64 & all 14 JNI dynamic exports verified."
 
-          APKSIGNER="$(ls -1d "$SDK_ROOT"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
-          SIGN_STATUS="UNAVAILABLE (apksigner not found)"
-          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
-            echo "=== Verifying release APK signature ==="
-            "$APKSIGNER" verify --verbose --print-certs "$APK_PATH"
-            SIGN_STATUS="PASS (\`apksigner verify\`)"
-          else
-            echo "::warning title=apksigner unavailable::Could not locate apksigner under $SDK_ROOT/build-tools."
-          fi
+          PACKAGED_SIZE="$(stat -c%s "$SO_PACKAGED")"
+          APK_SIZE="$(stat -c%s "$APK_PATH")"
+          APK_SHA256="$(sha256sum "$APK_PATH" | awk '{print $1}')"
+          NEEDED_LIBS="$(grep 'NEEDED' <<< "$dynamic" | sed -E 's/.*\[(.*)\]/\1/' | tr '\n' ' ' | sed 's/ *$//' || true)"
 
-          REL_SO_SIZE="$(stat -c%s "$SO_PATH")"
-          REL_APK_SIZE="$(stat -c%s "$APK_PATH")"
+          echo "OK: Packaged APK libmusicplayer_core.so verified (${PACKAGED_SIZE} bytes, ELF64 AArch64 DYN, 14/14 .dynsym JNI exports)."
+          echo "OK: app-debug.apk size=${APK_SIZE} bytes sha256=${APK_SHA256}"
+
           {
-            echo "## Signed Release APK Verification"
-            echo ""
-            echo "| Check | Result |"
-            echo "| --- | --- |"
-            echo "| \`app-release.apk\` size | ${REL_APK_SIZE} bytes |"
-            echo "| Production minification | \`isMinifyEnabled = false\` |"
-            echo "| Packaged \`libmusicplayer_core.so\` | ELF64 AArch64, ${REL_SO_SIZE} bytes, 14/14 \`.dynsym\` JNI exports |"
+            echo "| Packaged \`libmusicplayer_core.so\` | ELF64 AArch64 DYN, ${PACKAGED_SIZE} bytes, 14/14 \`.dynsym\` JNI exports |"
+            echo "| \`NEEDED\` shared libraries | \`${NEEDED_LIBS:-none}\` |"
             echo "| \`lib/arm64-v8a/libtdjni.so\` | Present |"
-            echo "| Signature verification | $SIGN_STATUS |"
+            echo "| \`app-debug.apk\` size | ${APK_SIZE} bytes |"
+            echo "| \`app-debug.apk\` SHA-256 | \`${APK_SHA256}\` |"
+            echo "| Artifact uploaded | \`Music-Player-Debug-APK\` (14-day retention) |"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload app-release APK artifact
-        if: steps.check.outputs.enabled == 'true'
+      - name: 20. Upload Music-Player-Debug-APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: app-release
+          name: Music-Player-Debug-APK
+          retention-days: 14
           if-no-files-found: error
-          path: app/build/outputs/apk/release/app-release.apk
-
-      - name: Clean up temporary release keystore
-        if: always() && steps.check.outputs.enabled == 'true'
-        run: rm -f "${GITHUB_WORKSPACE}/my-upload-key.jks"
-
+          path: app/build/outputs/apk/debug/app-debug.apk

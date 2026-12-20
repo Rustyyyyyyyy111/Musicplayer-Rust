@@ -148,16 +148,21 @@ abstract class BuildRustCoreArm64Task : DefaultTask() {
       return
     }
 
+    val cargoArgs = mutableListOf(
+      "ndk",
+      "-t", "arm64-v8a",
+      "-p", "24",
+      "-o", outDir.absolutePath,
+      "build", "--release"
+    )
+    if (File(rustProjectDir.get().asFile, "Cargo.lock").isFile) {
+      cargoArgs += "--locked"
+    }
+
     execOperations.exec {
       workingDir = rustProjectDir.get().asFile
       executable = cargoExe.absolutePath
-      args(
-        "ndk",
-        "-t", "arm64-v8a",
-        "-p", "24",
-        "-o", outDir.absolutePath,
-        "build", "--release"
-      )
+      args(cargoArgs)
       environment("ANDROID_NDK_HOME", ndkDir.absolutePath)
       environment("PATH", pathDirs.joinToString(File.pathSeparator))
     }
