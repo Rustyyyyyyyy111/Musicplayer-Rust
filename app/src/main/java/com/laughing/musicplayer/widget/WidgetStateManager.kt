@@ -113,6 +113,7 @@ object WidgetStateManager {
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private suspend fun updateWidgetsSafely(context: Context) {
         runCatching { MiniPlayerGlanceWidget().updateAll(context) }
         runCatching { LiquidGlassPlaylistGlanceWidget().updateAll(context) }

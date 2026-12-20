@@ -407,6 +407,7 @@ class AppContainer(context: Context) {
     }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class MusicPlayerApplication : Application(), androidx.work.Configuration.Provider {
     lateinit var container: AppContainer
         private set

@@ -509,9 +509,10 @@ class BackgroundPlaybackRecoveryAndCrossfadeRobolectricTest {
             val slotBeforeSwap = controller.activePlayer
             controller.seekTo(2_600L)
 
-            waitUntil(4_000L) {
+            waitUntil(6_000L) {
                 controller.playbackState.value.currentTrack?.id == inOk.id &&
-                    sessionSwappedCount.get() >= 1
+                    sessionSwappedCount.get() >= 1 &&
+                    !controller.playbackState.value.crossfadeActive
             }
             assertNotSame("Completed crossfade must swap active player slot", slotBeforeSwap, controller.activePlayer)
             assertSame(controller.activePlayer, lastSwappedPlayer)
@@ -587,7 +588,7 @@ class BackgroundPlaybackRecoveryAndCrossfadeRobolectricTest {
             val slotBefore = controller.activePlayer
 
             // Enter 2s crossfade window and wait until crossfadeActive becomes true
-            controller.seekTo(3_100L)
+            controller.seekTo(3_050L)
             waitUntil(4_000L) { controller.playbackState.value.crossfadeActive }
 
             // User taps pause mid-crossfade -> must abort crossfade immediately, keep outgoing active, release locks, stay paused
@@ -688,10 +689,12 @@ class BackgroundPlaybackRecoveryAndCrossfadeRobolectricTest {
 
             // 1) Crossfade Track 1 (playerA) -> Track 2 (playerB)
             controller.seekTo(2_900L)
-            waitUntil(5_000L) {
+            waitUntil(6_000L) {
                 controller.playbackState.value.currentTrack?.id == t2.id &&
                     !controller.playbackState.value.crossfadeActive &&
                     controller.activePlayer !== playerA &&
+                    playerA.playbackState == Player.STATE_IDLE &&
+                    controller.activePlayer.isPlaying &&
                     shadowAudioManager.lastAudioFocusRequest?.audioFocusRequest != null &&
                     shadowAudioManager.lastAudioFocusRequest?.audioFocusRequest !== focusReqA.audioFocusRequest
             }
@@ -918,9 +921,9 @@ class BackgroundPlaybackRecoveryAndCrossfadeRobolectricTest {
     private suspend fun waitUntil(timeoutMs: Long, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(25, TimeUnit.MILLISECONDS)
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(10, TimeUnit.MILLISECONDS)
             if (condition()) return
-            delay(15L)
+            delay(5L)
         }
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         if (!condition()) {

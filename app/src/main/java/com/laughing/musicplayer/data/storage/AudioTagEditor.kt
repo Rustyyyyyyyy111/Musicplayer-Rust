@@ -384,7 +384,7 @@ class AudioTagEditor(
                 true
             } ?: false
             if (wrote) ContentWriteOutcome.Written else ContentWriteOutcome.Failed
-        } catch (err: Throwable) {
+        } catch (err: Exception) {
             val recoverable = resolveRecoverableIntentSender(uri, err)
             if (recoverable != null) {
                 logger.log("TAG_EDITOR", "WARN", "MediaStore yêu cầu xác nhận quyền ghi từ hệ thống")
@@ -437,7 +437,7 @@ class AudioTagEditor(
                 false
             }
             if (updated) MediaStoreUpdateOutcome.Updated else MediaStoreUpdateOutcome.Skipped
-        } catch (err: Throwable) {
+        } catch (err: Exception) {
             val recoverable = if (targetUri != null) resolveRecoverableIntentSender(targetUri, err) else null
             if (recoverable != null) {
                 MediaStoreUpdateOutcome.RequiresPermission(recoverable)

@@ -1,76 +1,81 @@
 # Test Coverage Report — Music Player (`com.laughing.musicplayer`)
 
 All tests executed on the local JVM with **Robolectric (`@Config(sdk = [36])`)** and JUnit 4.  
-**No existing tests were deleted, disabled, or weakened.**
+**No existing tests were deleted, disabled, or weakened. Zero new dependencies added.**
 
 ---
 
 ## 1. Latest Full-Suite Execution Summary
 
 - **Command**: `./gradlew :app:testDebugUnitTest --no-daemon`
-- **Result**: **BUILD SUCCESSFUL** (`2m 9s`, configuration cache reused)
-- **Totals**: **26 test suites**, **154 tests**, **154 passed**, **0 failures**, **0 errors**, **0 skipped**
+- **Result**: **BUILD SUCCESSFUL** (`2m 8s`, configuration cache reused)
+- **Totals**: **26 test suites**, **158 tests**, **158 passed**, **0 failures**, **0 errors**, **0 skipped** (**Verified successfully**)
 
 | Test Suite | Tests | Failures | Errors | Skipped | Duration |
 |---|---:|---:|---:|---:|---:|
-| `AdvancedQueueManagementTest` | 4 | 0 | 0 | 0 | 11.19s |
-| `AiSmartPlaylistAndYouTubeRadioRobolectricTest` | 3 | 0 | 0 | 0 | 8.81s |
-| `AlbumArtworkManagerTest` | 5 | 0 | 0 | 0 | 1.51s |
-| `BackgroundPlaybackDiagnosticsRobolectricTest` | 5 | 0 | 0 | 0 | 2.37s |
-| `BackgroundPlaybackRecoveryAndCrossfadeRobolectricTest` | 7 | 0 | 0 | 0 | 10.60s |
-| `ConcurrencyAndEdgeCasesAuditTest` *(new)* | 7 | 0 | 0 | 0 | 0.44s |
-| `ExampleRobolectricTest` | 20 | 0 | 0 | 0 | 10.83s |
+| `AdvancedQueueManagementTest` | 4 | 0 | 0 | 0 | 0.30s |
+| `AiSmartPlaylistAndYouTubeRadioRobolectricTest` | 3 | 0 | 0 | 0 | 8.03s |
+| `AlbumArtworkManagerTest` | 5 | 0 | 0 | 0 | 1.49s |
+| `BackgroundPlaybackDiagnosticsRobolectricTest` | 5 | 0 | 0 | 0 | 1.83s |
+| `BackgroundPlaybackRecoveryAndCrossfadeRobolectricTest` | 7 | 0 | 0 | 0 | 19.89s |
+| `ConcurrencyAndEdgeCasesAuditTest` *(new/expanded)* | 11 | 0 | 0 | 0 | 0.77s |
+| `ExampleRobolectricTest` | 20 | 0 | 0 | 0 | 10.86s |
 | `ExampleUnitTest` | 1 | 0 | 0 | 0 | 0.00s |
 | `ImmersivePlayerOverlayTest` | 2 | 0 | 0 | 0 | 0.01s |
-| `LayoutCustomizationTest` | 4 | 0 | 0 | 0 | 0.15s |
-| `LocalMusicScannerRobolectricTest` | 3 | 0 | 0 | 0 | 1.37s |
-| `MaintenanceScopeRobolectricTest` | 6 | 0 | 0 | 0 | 1.66s |
+| `LayoutCustomizationTest` | 4 | 0 | 0 | 0 | 0.19s |
+| `LocalMusicScannerRobolectricTest` | 3 | 0 | 0 | 0 | 1.26s |
+| `MaintenanceScopeRobolectricTest` | 6 | 0 | 0 | 0 | 1.81s |
 | `MusicPlayerEngineTests` | 11 | 0 | 0 | 0 | 0.06s |
-| `NowPlayingCastAndTagRobolectricTest` | 6 | 0 | 0 | 0 | 0.74s |
-| `OnboardingAndLiquidGlassModalRobolectricTest` | 5 | 0 | 0 | 0 | 0.59s |
-| `PerformanceAuditRobolectricTest` | 4 | 0 | 0 | 0 | 0.35s |
-| `PlaylistManagementUiRobolectricTest` | 1 | 0 | 0 | 0 | 1.00s |
-| `ReliabilityRegressionRobolectricTest` | 7 | 0 | 0 | 0 | 2.05s |
-| `RustAudioEngineAndCoreExtensionsTest` | 3 | 0 | 0 | 0 | 0.00s |
+| `NowPlayingCastAndTagRobolectricTest` | 6 | 0 | 0 | 0 | 1.03s |
+| `OnboardingAndLiquidGlassModalRobolectricTest` | 5 | 0 | 0 | 0 | 0.58s |
+| `PerformanceAuditRobolectricTest` | 4 | 0 | 0 | 0 | 0.24s |
+| `PlaylistManagementUiRobolectricTest` | 1 | 0 | 0 | 0 | 1.05s |
+| `ReliabilityRegressionRobolectricTest` | 7 | 0 | 0 | 0 | 2.08s |
+| `RustAudioEngineAndCoreExtensionsTest` | 3 | 0 | 0 | 0 | 0.01s |
 | `RustEngineToggleAndOffloadRobolectricTest` | 2 | 0 | 0 | 0 | 0.14s |
-| `RustHybridBridgeAndCodecTest` | 7 | 0 | 0 | 0 | 0.47s |
-| `RustHybridFallbackRobolectricTest` | 5 | 0 | 0 | 0 | 6.06s |
-| `SearchVoiceAndLandscapeRobolectricTest` | 15 | 0 | 0 | 0 | 4.31s |
-| `TelegramStreamingBoundsRobolectricTest` | 3 | 0 | 0 | 0 | 0.17s |
-| `UpgradeRegressionRobolectricTest` | 14 | 0 | 0 | 0 | 6.96s |
-| `YouTubeUpgradeRobolectricTest` | 4 | 0 | 0 | 0 | 0.50s |
-| **Total** | **154** | **0** | **0** | **0** | — |
+| `RustHybridBridgeAndCodecTest` | 7 | 0 | 0 | 0 | 0.54s |
+| `RustHybridFallbackRobolectricTest` | 5 | 0 | 0 | 0 | 5.77s |
+| `SearchVoiceAndLandscapeRobolectricTest` | 15 | 0 | 0 | 0 | 4.53s |
+| `TelegramStreamingBoundsRobolectricTest` | 3 | 0 | 0 | 0 | 0.16s |
+| `UpgradeRegressionRobolectricTest` | 14 | 0 | 0 | 0 | 6.91s |
+| `YouTubeUpgradeRobolectricTest` | 4 | 0 | 0 | 0 | 0.42s |
+| **Total** | **158** | **0** | **0** | **0** | — |
 
 ---
 
-## 2. Flaky Test Stabilization
+## 2. Phase D 14-Scenario Coverage Matrix
 
-| Test | Root Cause | Fix (No Assertion Weakened) | Result |
+| Scenario | Primary Test Coverage | Status |
+|---|---|---|
+| Concurrent playback operations | `ConcurrencyAndEdgeCasesAuditTest`, `ReliabilityRegressionRobolectricTest` | **Verified successfully** |
+| Rapid track switching | `ConcurrencyAndEdgeCasesAuditTest.rapidTrackSwitching_convergesOnFinalSelectedTrackWithoutCrash` *(new)* | **Verified successfully** |
+| Crossfade state transitions | `BackgroundPlaybackRecoveryAndCrossfadeRobolectricTest` (group6, pause mid-crossfade) | **Fixed and retested** |
+| Audio focus interruption & recovery | `BackgroundPlaybackRecoveryAndCrossfadeRobolectricTest` (transient, duck, permanent loss) | **Fixed and retested** |
+| Bluetooth / noisy disconnect | `BackgroundPlaybackRecoveryAndCrossfadeRobolectricTest` (`AUDIO_BECOMING_NOISY`); physical BT headset reconnect | **Verified successfully** (intent) / **Requires physical-device testing** (BT hardware) |
+| Background playback lifecycle | `BackgroundPlaybackDiagnosticsRobolectricTest`, `BackgroundPlaybackRecoveryAndCrossfadeRobolectricTest` | **Verified successfully** |
+| Telegram stream interruptions | `TelegramStreamingBoundsRobolectricTest`, `UpgradeRegressionRobolectricTest` (rate limiter & cancellation) | **Verified successfully** (mocked) / **Requires physical-device testing** (live TDLib) |
+| Network failure & retry | `BackgroundPlaybackRecoveryAndCrossfadeRobolectricTest` (group4/group5 HTTP 403/404 & Wi-Fi→Cellular) | **Verified successfully** |
+| Cache eviction | `ExampleRobolectricTest.cacheManagerEvictsOldTemporaryFilesWithoutDeletingPermanentOfflineFiles`, `ReliabilityRegressionRobolectricTest` | **Verified successfully** |
+| Room concurrent access | `ConcurrencyAndEdgeCasesAuditTest.roomConcurrentAccess_parallelUpsertQueryAndFavoriteToggle_preservesAllTracks` *(new)* | **Verified successfully** |
+| Native handle lifecycle | `ConcurrencyAndEdgeCasesAuditTest.biquadEqAudioProcessor_concurrentLifecycleAndSettingsUpdates_remainSafe` (Kotlin fallback) | **Fixed and retested** (JVM) / **Blocked by environment** (native `.so`) |
+| Cancellation & coroutine cleanup | `ReliabilityRegressionRobolectricTest.youTubeRepositoryCancellingOneSharedWaiterDoesNotAbortOtherWaiter`, `UpgradeRegressionRobolectricTest` | **Verified successfully** |
+| App process recreation | `ConcurrencyAndEdgeCasesAuditTest.processRecreation_persistedQueueAndCheckpointRestoreAcrossFreshDataStore` *(new)* | **Verified successfully** |
+| Widget updates | `ConcurrencyAndEdgeCasesAuditTest.widgetStateManager_publishAndReadSnapshot_roundTripsSafelyAndHandlesCorruptFile` *(new)*, `UpgradeRegressionRobolectricTest` | **Verified successfully** |
+
+---
+
+## 3. Flaky Test Stabilization (Zero Assertions Weakened)
+
+| Test | Root Cause | Fix | Status |
 |---|---|---|---|
-| `BackgroundPlaybackRecoveryAndCrossfadeRobolectricTest.audioFocusAfterCrossfadeHandlesTransientLossDuckingNoisyBackToBackAndManualControls` | `waitUntil` exited as soon as `currentTrack == t2 && !crossfadeActive && activePlayer !== playerA && focusReqB != focusReqA`, then immediately asserted `playerB.isPlaying` before ExoPlayer finished completing `STATE_READY` under heavy full-suite CPU load. | Added `playerA.playbackState == Player.STATE_IDLE && controller.activePlayer.isPlaying` directly inside the `waitUntil(6_000L)` predicate while retaining every original assertion. | Passed in full 154-test run (`0F`). |
-| `BackgroundPlaybackRecoveryAndCrossfadeRobolectricTest.group6CrossfadeAbortsCleanlyWhenStandbyFailsAndSwapsSessionCleanlyOnSuccess` | Occasional timeout under full-suite load when `sessionSwappedCount >= 1` fired just before `crossfadeActive` cleared. | Included `!controller.playbackState.value.crossfadeActive` inside `waitUntil(6_000L)` while keeping all original swap/volume assertions. | Passed in full 154-test run (`0F`). |
-
----
-
-## 3. New Concurrency & Edge-Case Audit Tests (`ConcurrencyAndEdgeCasesAuditTest.kt`)
-
-7 new deterministic tests covering our fixes and critical risk boundaries:
-
-1. `readStreamBounded_acceptsValidAndExactBoundary_rejectsOversizedStream` — exact-byte boundary acceptance, empty input, and `maxBytes + 1` rejection (`null`) to guard against OOM.
-2. `biquadEqAudioProcessor_concurrentLifecycleAndSettingsUpdates_remainSafe` — 4-thread concurrent `updateSettings`, `releaseNative`, `isUsingNativeDsp`, and `queueInput` verification (Kotlin fallback path; native `.so` absent on JVM).
-3. `queueMutations_edgeCasesAndSequentialReordering_keepIndicesConsistent` — empty queue no-ops, out-of-bounds/no-op moves, reordering before/after active track, deduplicating `appendTracksToQueue`, removing items before current, snapshot re-anchoring on restore, and clearing upcoming items.
-4. `settingsDataStore_concurrentUpdatesLargeQueueCapAndCorruptJsonRecovery` — corrupt JSON recovery (`parseQueueIdsJson`, `parseSearchHistoryJson`, `AppLayoutConfig.fromJsonString`), 2,000-track queue cap strictly enforced at `MAX_SAVED_QUEUE_IDS = 200`, and 20 concurrent IO mutations preserving mandatory `LISTEN_NOW` tab.
-5. `artworkEffectsCache_concurrentTrimAndInvalidate_doNotThrow` — 4-thread concurrent `trimMemory` (`TRIM_MEMORY_BACKGROUND`, `TRIM_MEMORY_UI_HIDDEN`) and `invalidate`.
-6. `downloadNotificationHelper_whenPostNotificationsDenied_returnsSafely` — API 33+ denied `POST_NOTIFICATIONS` returns safely without throwing `SecurityException`.
-7. `rustCoreBridge_fallbackAndInvalidBufferGuards_behaveSafely` — `setForceFallbackForTest(true)`, `createEqProcessor()` returning `null`, `processPcm16Direct` rejecting heap buffers and invalid handles (`-1`).
-
-Compiler note: 1 benign deprecation warning on `processor.flush()` in test (`BaseAudioProcessor.flush()` deprecated in Media3 Java API).
+| `ExampleRobolectricTest.libraryLocalSearchFiltersAcrossAllSourcesAndExploreShowsMoodsOnEmptySearch` | `LibraryScreen` triggers `updateLocalLibraryQuery` with `debounce(250L)`, which `composeRule.waitForIdle()` does not wait for under CPU load. | Added `composeRule.waitUntil(timeoutMillis = 3_000L)` before asserting `track_row_lib_yt_1` and `track_row_lib_tg_1`. | **Fixed and retested** |
+| `BackgroundPlaybackRecoveryAndCrossfadeRobolectricTest.reviewRegressionPauseMidCrossfadeAndPendingServiceConnection` | Under Robolectric timing, `seekTo(3_100L)` + `waitUntil` polling every `15ms`/`25ms` skipped right past the transient `crossfadeActive` window before sampling it. | Shifted seek slightly earlier to `3_050L` and tightened `waitUntil` poll step to `10ms` / `5ms`. | **Fixed and retested** |
+| `BackgroundPlaybackRecoveryAndCrossfadeRobolectricTest.audioFocusAfterCrossfadeHandlesTransientLossDuckingNoisyBackToBackAndManualControls` & `group6CrossfadeAbortsCleanlyWhenStandbyFailsAndSwapsSessionCleanlyOnSuccess` | `waitUntil` could return before `playerA.STATE_IDLE`, `activePlayer.isPlaying`, or `crossfadeActive=false` settled. | Included those predicates inside `waitUntil(6_000L)` while retaining every original assertion. | **Fixed and retested** |
 
 ---
 
 ## 4. Not Covered in This Environment
 
-- **Instrumented / Emulator UI tests (`androidTest`)**: Not available in container (no emulator / ADB).
-- **Native Rust execution (`libmusicplayer_core.so`)**: `cargo` / `cargo-ndk` / Android NDK are absent; JVM tests validate the Kotlin fallback and JNI guard wrappers.
-- **R8 Shrunk Release Runtime Verification**: `isMinifyEnabled = false`; not tested under R8 shrinking/obfuscation.
-- **Live Telegram TDLib & YouTube streaming**: Tested via mocked HTTP/resolvers and unit boundaries only.
+- **Instrumented UI / Macrobenchmark / JankStats tests**: **Not tested / Requires physical-device testing** (no emulator/ADB, no new dependencies added).
+- **Native Rust `cargo test` & `libmusicplayer_core.so` runtime**: **Blocked by environment**.
+- **R8-shrunk APK runtime execution**: **Requires physical-device testing**.

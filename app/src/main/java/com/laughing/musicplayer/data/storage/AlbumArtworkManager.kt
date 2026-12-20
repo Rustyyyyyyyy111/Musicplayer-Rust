@@ -15,6 +15,7 @@ import com.laughing.musicplayer.core.model.Track
 import com.laughing.musicplayer.core.util.ActivityLogger
 import com.laughing.musicplayer.data.local.TrackDao
 import com.laughing.musicplayer.ui.theme.ArtworkEffectsCache
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -26,6 +27,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -748,7 +750,8 @@ class AlbumArtworkManager(
                             )
                         }
                         return ArtworkApplyResult.Error("Không có quyền ghi vào tệp nhạc này. Tệp gốc được giữ nguyên.")
-                    } catch (_: Throwable) {
+                    } catch (err: Exception) {
+                        if (err is CancellationException) throw err
                         return ArtworkApplyResult.Error("Không thể nhúng ảnh bìa vào tệp nhạc. Tệp gốc được giữ nguyên.")
                     }
                 }
@@ -819,6 +822,20 @@ class AlbumArtworkManager(
         }.getOrNull()
     }
 
+    internal fun readStreamBounded(input: InputStream, maxBytes: Long = MAX_IMAGE_INPUT_BYTES): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buf)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
+    }
+
     private fun downloadImageBytes(url: String): ByteArray? {
         return runCatching {
             val req = Request.Builder()
@@ -826,7 +843,10 @@ class AlbumArtworkManager(
                 .header("User-Agent", MUSICBRAINZ_USER_AGENT)
                 .build()
             httpClientProvider().newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.bytes() else null
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body ?: return@use null
+                if (body.contentLength() > MAX_IMAGE_INPUT_BYTES) return@use null
+                body.byteStream().use { readStreamBounded(it, MAX_IMAGE_INPUT_BYTES) }
             }
         }.getOrNull()
     }
@@ -834,9 +854,13 @@ class AlbumArtworkManager(
     private fun readBytesFromUri(uri: Uri): ByteArray? {
         return runCatching {
             if (uri.scheme == "file" && uri.path != null) {
-                File(uri.path!!).readBytes()
+                val file = File(uri.path!!)
+                if (file.length() > MAX_IMAGE_INPUT_BYTES) return@runCatching null
+                file.inputStream().use { readStreamBounded(it, MAX_IMAGE_INPUT_BYTES) }
             } else {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    readStreamBounded(stream, MAX_IMAGE_INPUT_BYTES)
+                }
             }
         }.getOrNull()
     }
@@ -853,7 +877,7 @@ class AlbumArtworkManager(
                 return null
             }
             mmr.embeddedPicture
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             null
         } finally {
             runCatching { mmr.release() }
@@ -942,6 +966,7 @@ class AlbumArtworkManager(
 
     companion object {
         const val MAX_COVER_EDGE_PX = 1024
+        const val MAX_IMAGE_INPUT_BYTES = 20L * 1024 * 1024
         const val MUSICBRAINZ_MIN_INTERVAL_MS = 1_100L
         const val MUSICBRAINZ_USER_AGENT = "MusicPlayerAndroid/1.0.0 ( https://github.com/Rustyyyyyyyy111/Musicplayer )"
     }

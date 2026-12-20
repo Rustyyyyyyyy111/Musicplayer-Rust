@@ -602,7 +602,9 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("library_search_input").assertIsDisplayed()
         composeRule.onNodeWithTag("library_search_input").performTextInput("noi nay")
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodes(hasTestTag("track_row_lib_yt_1")).fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("track_row_lib_yt_1").assertIsDisplayed()
         composeRule.onNodeWithTag("track_row_lib_tg_1").assertDoesNotExist()
 
@@ -610,7 +612,9 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("library_search_clear").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("library_search_input").performTextInput("đúng lúc")
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            composeRule.onAllNodes(hasTestTag("track_row_lib_tg_1")).fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("track_row_lib_tg_1").assertIsDisplayed()
 
         // Cancel collapses local search bar

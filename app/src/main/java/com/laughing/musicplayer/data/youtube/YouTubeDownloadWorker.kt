@@ -100,10 +100,19 @@ object YouTubeDownloadNotificationHelper {
     }
 
     fun postCompletedNotification(context: Context, trackId: String, title: String) {
-        if (!canPostNotifications(context)) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         val notification = buildCompletedNotification(context, title)
-        runCatching {
+        try {
             NotificationManagerCompat.from(context).notify(completionNotificationIdFor(trackId), notification)
+        } catch (_: SecurityException) {
+            // Permission may be revoked between check and notify call.
         }
     }
 
@@ -113,14 +122,6 @@ object YouTubeDownloadNotificationHelper {
             nm.cancel(progressNotificationIdFor(trackId))
             nm.cancel(completionNotificationIdFor(trackId))
         }
-    }
-
-    private fun canPostNotifications(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
-        return ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.POST_NOTIFICATIONS
-        ) == PackageManager.PERMISSION_GRANTED
     }
 }
 

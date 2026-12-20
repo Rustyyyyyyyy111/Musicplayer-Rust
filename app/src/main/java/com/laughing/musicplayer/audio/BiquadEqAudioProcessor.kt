@@ -8,6 +8,7 @@ import com.laughing.musicplayer.core.model.EqState
 import com.laughing.musicplayer.nativebridge.RustCoreBridge
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.pow
@@ -43,8 +44,8 @@ class BiquadEqAudioProcessor : BaseAudioProcessor() {
     @Volatile
     private var coeffsDirty = true
 
-    @Volatile
-    private var nativeHandle: Long = 0L
+    private val nativeHandle = AtomicLong(0L)
+    private val nativeHandleLock = Any()
 
     @Volatile
     private var nativeSettingsDirty = true
@@ -66,26 +67,29 @@ class BiquadEqAudioProcessor : BaseAudioProcessor() {
     }
 
     internal fun isUsingNativeDsp(): Boolean {
-        return nativeHandle > 0L && RustCoreBridge.isNativeAvailable()
+        return nativeHandle.get() > 0L && RustCoreBridge.isNativeAvailable()
     }
 
     fun releaseNative() {
-        val handle = nativeHandle
+        val handle = synchronized(nativeHandleLock) { nativeHandle.getAndSet(0L) }
         if (handle > 0L) {
-            nativeHandle = 0L
             RustCoreBridge.releaseEqProcessor(handle)
         }
     }
 
     private fun ensureNativeHandle(): Long {
         if (!RustCoreBridge.isNativeAvailable()) return 0L
-        val existing = nativeHandle
+        val existing = nativeHandle.get()
         if (existing > 0L) return existing
-        val created = RustCoreBridge.createEqProcessor() ?: return 0L
-        nativeHandle = created
-        RustCoreBridge.configureEqProcessor(created, lastSampleRateHz, lastChannelCount)
-        syncNativeSettings(created)
-        return created
+        return synchronized(nativeHandleLock) {
+            val doubleChecked = nativeHandle.get()
+            if (doubleChecked > 0L) return@synchronized doubleChecked
+            val created = RustCoreBridge.createEqProcessor() ?: return@synchronized 0L
+            nativeHandle.set(created)
+            RustCoreBridge.configureEqProcessor(created, lastSampleRateHz, lastChannelCount)
+            syncNativeSettings(created)
+            created
+        }
     }
 
     private fun syncNativeSettings(handle: Long) {
@@ -142,7 +146,7 @@ class BiquadEqAudioProcessor : BaseAudioProcessor() {
             y1[ch].fill(0.0)
             y2[ch].fill(0.0)
         }
-        val handle = nativeHandle
+        val handle = nativeHandle.get()
         if (handle > 0L && RustCoreBridge.isNativeAvailable()) {
             RustCoreBridge.flushEqProcessor(handle)
         }

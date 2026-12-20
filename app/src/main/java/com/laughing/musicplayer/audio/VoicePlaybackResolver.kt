@@ -159,6 +159,7 @@ object VoicePlaybackResolver {
             .map { it.first }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     suspend fun resolveTracksForVoiceRequest(
         request: VoicePlaybackRequest,
         trackDao: TrackDao,
@@ -215,6 +216,7 @@ object VoicePlaybackResolver {
         return VoiceResolutionResult.NotFound(effectiveQuery)
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     suspend fun resolveResumeTracks(
         libraryTracks: List<Track>,
         playerController: DualPlayerCrossfadeController,

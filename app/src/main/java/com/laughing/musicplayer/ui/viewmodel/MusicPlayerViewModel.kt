@@ -2339,7 +2339,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             try {
                 val shareIntent = prepareExportLogsIntent()
                 _exportLogIntentEvents.send(shareIntent)
-            } catch (err: Throwable) {
+            } catch (err: Exception) {
+                if (err is kotlinx.coroutines.CancellationException) throw err
                 postToast("Không thể xuất nhật ký: ${err.message ?: "Lỗi không xác định"}")
             } finally {
                 _isExportingLogs.value = false

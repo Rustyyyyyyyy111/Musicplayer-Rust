@@ -1129,13 +1129,15 @@ fun DownloadsManagerScreen(
                     )
                 }
                 items(
-                    listOf(
+                    items = listOf(
                         DownloadStatus.DOWNLOADING,
                         DownloadStatus.QUEUED,
                         DownloadStatus.COMPLETED,
                         DownloadStatus.PAUSED,
                         DownloadStatus.FAILED
-                    )
+                    ),
+                    key = { it.name },
+                    contentType = { "download_filter_chip" }
                 ) { st ->
                     val selected = filterStatus == st
                     FilterChip(
